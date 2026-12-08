@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.0.1"
+VERSION="1.0.2"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 

@@ -2,6 +2,11 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.0.2] - 2026-12-08
+
+### Fixed
+- **Stuck toggle spinner in task row**: `pollStatusForToken()` previously invoked `applyParsedStatus(parsed)` (which re-rendered the tasks table) *before* `saveAndApplySilent()` reset `togglingRowIndex = -1`. Moved `applyParsedStatus(parsed)` into the `onMatch` callback *after* resetting `togglingRowIndex = -1`, and added `renderManagedTasksTable()` in the timeout fallback branch so the enable/disable icon updates immediately once saved.
+
 ## [1.0.1] - 2026-12-08
 
 ### Fixed

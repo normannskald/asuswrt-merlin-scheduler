@@ -653,6 +653,17 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
         self.assertIn("scheduler_save_tok", self.html)
         self.assertIn("pollStatusForToken", self.html)
 
+        # Verify togglingRowIndex is reset BEFORE applyParsedStatus(parsed) and table re-renders on timeout
+        m_save = re.search(r"function saveAndApplySilent\(onDone\)\s*\{(.*?)\n\}", self.html, re.DOTALL)
+        self.assertIsNotNone(m_save, "saveAndApplySilent function not found")
+        save_body = m_save.group(1)
+        idx_reset = save_body.find("togglingRowIndex = -1;")
+        idx_apply = save_body.find("applyParsedStatus(parsed);")
+        self.assertNotEqual(idx_reset, -1)
+        self.assertNotEqual(idx_apply, -1)
+        self.assertLess(idx_reset, idx_apply, "togglingRowIndex must reset before applyParsedStatus(parsed)")
+        self.assertIn("renderManagedTasksTable();", save_body)
+
 
 def run_suite(selected_tier=0, verbose=False):
     loader = unittest.TestLoader()

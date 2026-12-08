@@ -1177,11 +1177,11 @@ var saveQueued = false;
 var togglingRowIndex = -1;
 var authStartTs = Date.now();
 var autologoutMinutes = 0;
-var ADDON_VERSION = "1.0.1";
+var ADDON_VERSION = "1.0.2";
 var statusVersionSynced = false;
 
 var routerStatus = {
-    version: "1.0.1",
+    version: "1.0.2",
     enabled: 1,
     service_status: "running",
     crond_running: true,
@@ -2437,8 +2437,11 @@ function pollStatusForToken(expectedTok, maxAttempts, intervalMs, onMatch, onTim
                     if (parsed && typeof parsed === "object" && parsed.save_tok === expectedTok) {
                         done = true;
                         if (pollTimer) clearInterval(pollTimer);
-                        applyParsedStatus(parsed);
-                        if (typeof onMatch === "function") onMatch(parsed);
+                        if (typeof onMatch === "function") {
+                            onMatch(parsed);
+                        } else {
+                            applyParsedStatus(parsed);
+                        }
                         return;
                     }
                 } catch (e) {}
@@ -2475,7 +2478,9 @@ function refreshAllFromRouter() {
     submitViaMerlinApi("scheduler_refresh", 0, {
         scheduler_save_tok: refTok
     }, function() {
-        pollStatusForToken(refTok, 20, 300, function() {
+        pollStatusForToken(refTok, 20, 300, function(parsed) {
+            togglingRowIndex = -1;
+            applyParsedStatus(parsed);
             loadSyslogStatus();
         }, function() {
             loadRouterStatus();
@@ -2549,7 +2554,7 @@ function saveAndApplySilent(onDone) {
         scheduler_tasks_b64: tasksB64,
         scheduler_save_tok: saveTok
     }, function() {
-        pollStatusForToken(saveTok, 25, 300, function() {
+        pollStatusForToken(saveTok, 25, 300, function(parsed) {
             isSavingNow = false;
             togglingRowIndex = -1;
             if (saveQueued) {
@@ -2557,6 +2562,7 @@ function saveAndApplySilent(onDone) {
                 saveAndApplySilent(onDone);
                 return;
             }
+            applyParsedStatus(parsed);
             setSavingIndicator(false);
             loadSyslogStatus();
             if (typeof onDone === "function") onDone();
@@ -2568,6 +2574,7 @@ function saveAndApplySilent(onDone) {
                 saveAndApplySilent(onDone);
                 return;
             }
+            renderManagedTasksTable();
             setSavingIndicator(false);
         });
     }, true);
@@ -2676,7 +2683,7 @@ function checkAddonUpdate() {
     var statusTxt = document.getElementById("ui_update_status_text");
     var badge = document.getElementById("ui_update_badge");
     var btnUp = document.getElementById("btn_do_update");
-    var current = routerStatus.version || "1.0.1";
+    var current = routerStatus.version || "1.0.2";
     if (statusTxt) {
         statusTxt.style.color = "#CCCCCC";
         statusTxt.textContent = t("update_checking");
@@ -2760,7 +2767,7 @@ function exportBackupJson() {
     var en1 = document.getElementById("sched_enable_1");
     var backupPayload = {
         addon: "asuswrt-merlin-scheduler",
-        version: routerStatus.version || "1.0.1",
+        version: routerStatus.version || "1.0.2",
         exported_at: new Date().toISOString(),
         settings: {
             enabled: (en1 && en1.checked) ? 1 : 0
