@@ -27,7 +27,7 @@
 - **Загрузка `.sh`-скриптов и просмотр кода из UI**: загружайте локальные `.sh`-файлы (до 16 КБ) прямо в модалке задачи с мгновенной проверкой синтаксиса `sh -n` в RAM (`/tmp`), сворачиваемым предпросмотром, защитой системных хуков и отложенной записью в `/jffs/scripts/` только после нажатия **Сохранить**; просматривайте содержимое скрипта кнопкой **Код** напротив задачи и удаляйте неиспользуемые файлы при удалении задачи.
 - **Тестовый запуск из браузера**: проверяйте работу любой команды кнопкой запуска прямо из строки задачи с выводом результата, кода возврата и времени выполнения.
 - **Обзор сторонних задач и журнала**: отдельная таблица показывает все остальные задачи `cru`, созданные прошивкой или сторонними аддонами, с расшифровкой их расписания, а встроенный фильтр позволяет быстро просмотреть события `crond` и скриптов из `syslog`.
-- **Резервное копирование и обновления**: сохраняйте и восстанавливайте список задач в JSON-файл, сбрасывайте настройки аддона к исходным и проверяйте обновления на GitHub.
+- **Резервное копирование и обновления**: сохраняйте и восстанавливайте настройки и задачи в JSON-файл с опциональным включением пользовательских `.sh`-скриптов из `/jffs/scripts/` (флажок рядом с **Сохранение настроек** включён по умолчанию; при импорте предлагается восстановить скрипты с проверкой `sh -n`, лимитом ≤ 16 КБ, защитой системных хуков и подтверждением перезаписи существующих файлов), сбрасывайте настройки аддона к исходным и проверяйте обновления на GitHub.
 - **Двуязычный интерфейс (RU/EN) и нативные подсказки**: язык автоматически синхронизируется с системной настройкой прошивки, а подсказки оформлены по стандарту Asuswrt-Merlin (по клику на названия полей и при наведении на переключатель включения/выключения задачи).
 
 ---
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 4. При необходимости раскройте **Показать код** для предпросмотра с нумерацией строк или скорректируйте имя файла в `/jffs/scripts/` (зарезервированные системные хуки вроде `services-start` и `firewall-start` защищены от перезаписи, а при совпадении с существующим файлом появится предупреждение).
 5. Настройте расписание и нажмите **Сохранить** — только в этот момент скрипт будет записан в `/jffs/scripts/` с окончаниями строк Unix (`LF`) и правами `chmod 755`, а задача добавится в `cru`.
 
-> **Просмотр и уборка**: напротив каждой задачи со скриптом из `/jffs/scripts/` отображается кнопка **Код**, открывающая окно просмотра содержимого с нумерацией строк и копированием в буфер обмена. При удалении задачи, если её скрипт больше нигде не используется, Планировщик предложит удалить и сам файл с роутера.
+> **Просмотр, уборка и резервное копирование**: напротив каждой задачи со скриптом из `/jffs/scripts/` отображается кнопка **Код**, открывающая окно просмотра содержимого с нумерацией строк и копированием в буфер обмена. При удалении задачи, если её скрипт больше нигде не используется, Планировщик предложит удалить и сам файл с роутера. При экспорте резервной копии JSON (с отмеченным флажком **Включить пользовательские скрипты (.sh)**) код всех `.sh`-скриптов, используемых в ваших задачах, сохраняется внутри файла бэкапа и может быть автоматически восстановлен на новом роутере при импорте.
 
 #### Способ 2: Создать скрипт вручную на роутере (SSH)
 
@@ -161,7 +161,7 @@ On Asuswrt-Merlin routers, recurring maintenance tasks — such as scheduled reb
 - **`.sh` Script Upload & Code Viewer Modal**: Upload local `.sh` files (up to 16 KB) directly inside the task modal with instant browser validation and router-side `sh -n` syntax checking in `/tmp` RAM, collapsible line-numbered preview, firmware hook protection, and deferred writing to `/jffs/scripts/` (`LF` + `chmod 755`) only on **Save**; inspect script contents anytime via the **Code** button on each task row and optionally delete unused scripts when removing a task.
 - **On-Demand Execution Console**: Test any task command directly from the UI and inspect its `stdout`/`stderr` output, exit code, and execution duration.
 - **Read-Only External Cron & Syslog Viewer**: Inspect all third-party and firmware `cru` jobs with human-readable schedule translations, and filter recent `crond` and script messages from `syslog`.
-- **Backup, Restore & Updates**: Export/import task configurations as JSON files, perform a clean reset, and check GitHub for addon updates.
+- **Backup, Restore & Updates**: Export/import settings and tasks as JSON files with optional bundling of referenced custom `/jffs/scripts/*.sh` scripts (checked by default next to **Save setting**; on import, Scheduler offers to restore bundled scripts with `sh -n` validation, ≤ 16 KB limit, reserved firmware hook protection, and conflict overwrite confirmation), perform a clean reset, and check GitHub for addon updates.
 - **Bilingual RU/EN & Native Help**: Follows the firmware language selector automatically and displays contextual help using native Asuswrt-Merlin behavior (on label click, and on hover for the task enable/disable toggle).
 
 ### One-Line Installation (SSH)
@@ -182,7 +182,7 @@ Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in 
 4. Optionally expand **Show code** for a line-numbered preview or adjust the target filename under `/jffs/scripts/` (reserved firmware hooks are blocked, and existing files trigger a conflict warning).
 5. Configure the schedule and click **Save** — only then is the script written to `/jffs/scripts/` with Unix (`LF`) line endings and `chmod 755`, and the task registered in `cru`.
 
-> **Viewing & Cleanup**: Each task referencing a `/jffs/scripts/` script shows a **Code** button that opens a read-only viewer modal with line numbers and clipboard copy. When deleting a task whose script is no longer used by any other job, Scheduler asks whether to delete the script file from the router too.
+> **Viewing, Cleanup & Backup**: Each task referencing a `/jffs/scripts/` script shows a **Code** button that opens a read-only viewer modal with line numbers and clipboard copy. When deleting a task whose script is no longer used by any other job, Scheduler asks whether to delete the script file from the router too. When exporting a JSON backup with **Include custom scripts (.sh)** checked, the contents of referenced `.sh` scripts are bundled in the backup file and can be restored automatically on import.
 
 #### Option 2: Create Your Script Manually via SSH
 

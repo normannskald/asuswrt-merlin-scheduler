@@ -826,6 +826,11 @@
                                                     </th>
                                                     <td>
                                                         <input class="button_gen" onclick="exportBackupJson();" type="button" value="Сохранение настроек" id="btn_export_backup" data-i18n-val="btn_save_settings" />
+                                                        <label style="margin-left:10px; cursor:pointer; vertical-align:middle;">
+                                                            <input type="checkbox" id="chk_export_include_scripts" checked="checked" class="input" style="vertical-align:middle;" />
+                                                            <span data-i18n="lbl_export_include_scripts">Включить пользовательские скрипты (.sh)</span>
+                                                        </label>
+                                                        <div id="ui_backup_export_status" class="sched-subtext" style="display:none; margin-top:4px;"></div>
                                                     </td>
                                                 </tr>
                                                 <tr>
@@ -835,6 +840,7 @@
                                                     <td>
                                                         <input class="button_gen" onclick="uploadRestoreFile();" type="button" value="Загрузить" id="btn_import_backup" data-i18n-val="btn_upload_restore" />
                                                         <input type="file" name="file" class="input" style="color:#FFCC00;" id="backup_restore_file" accept=".json,application/json" />
+                                                        <div id="ui_backup_import_status" class="sched-subtext" style="display:none; margin-top:4px;"></div>
                                                     </td>
                                                 </tr>
                                             </tbody>
@@ -1054,8 +1060,24 @@ var SCHEDULER_LANG = {
         hint_ext_command: "Команда, выполняемая сторонней задачей в расписании cru.",
         hint_syslog_filter: "Фильтр по подстроке (без учёта регистра) для поиска записей crond, планировщика и скриптов в системном журнале /tmp/syslog.log. Кнопка «Обновить» заново считывает журнал и список задач cru.",
         hint_reset: "Удалить все задачи Планировщика и отключить аддон, не затрагивая сторонние задачи и настройки роутера.",
-        hint_export: "Скачать резервную копию всех ваших задач и настроек в локальный JSON-файл.",
-        hint_import: "Выберите ранее сохранённый JSON-файл и нажмите «Загрузить», чтобы восстановить задачи и настройки в форму.",
+        hint_export: "Скачать резервную копию всех ваших задач и настроек в локальный JSON-файл. Если отмечен флажок «Включить пользовательские скрипты (.sh)», в файл также сохраняется код .sh-скриптов из /jffs/scripts/, используемых в задачах Планировщика.",
+        hint_import: "Выберите ранее сохранённый JSON-файл и нажмите «Загрузить», чтобы восстановить задачи и настройки. Если резервная копия содержит пользовательские скрипты, Планировщик предложит восстановить их в /jffs/scripts/ (с проверкой sh -n и подтверждением перезаписи существующих файлов).",
+        lbl_export_include_scripts: "Включить пользовательские скрипты (.sh)",
+        backup_export_reading: "Чтение скриптов для резервной копии ({cur}/{total}): {name}...",
+        backup_export_done: "Резервная копия сохранена: задач {tasks}, скриптов {scripts}.",
+        backup_export_skipped_alert: "Резервная копия сохранена (скриптов включено: {included}).\n\nПропущены скрипты:\n- {skipped}",
+        backup_err_non_sh: "поддерживаются только файлы с расширением .sh",
+        backup_err_invalid_entry: "некорректная запись скрипта в файле бэкапа",
+        backup_err_duplicate: "дублирующееся имя скрипта",
+        backup_import_checking: "Проверка существующих скриптов в /jffs/scripts/...",
+        backup_import_writing: "Восстановление скрипта ({cur}/{total}): {name}...",
+        confirm_import_scripts: "Резервная копия содержит пользовательские скрипты ({count}):\n{list}\n\nВосстановить их в /jffs/scripts/?\n(Нажмите «Отмена», чтобы восстановить только настройки и список задач.)",
+        confirm_import_overwrite: "На роутере уже существуют следующие файлы скриптов ({count}):\n{list}\n\nПерезаписать существующие файлы из резервной копии?\n(Нажмите «Отмена», чтобы пропустить существующие и записать только отсутствующие.)",
+        import_report_header: "Задачи и настройки загружены и применены к расписанию.",
+        import_report_restored: "Восстановлены скрипты ({count}):\n- {list}",
+        import_report_skipped_existing: "Пропущены существующие скрипты ({count}):\n- {list}",
+        import_report_failed: "Не удалось восстановить ({count}):\n- {list}",
+        import_status_summary: "Применено: задач {tasks}, восстановлено скриптов {restored}, пропущено {skipped}.",
 
         lbl_upload_script: "Загрузить скрипт (.sh)",
         btn_choose_sh: "Выбрать .sh файл...",
@@ -1280,8 +1302,24 @@ var SCHEDULER_LANG = {
         hint_ext_command: "Command executed by the external cru job.",
         hint_syslog_filter: "Case-insensitive substring filter for crond, scheduler, and script entries in /tmp/syslog.log. Click \"Refresh\" to reload syslog and cru jobs.",
         hint_reset: "Remove all Scheduler tasks and disable the addon while keeping third-party cron jobs and router settings intact.",
-        hint_export: "Download a local JSON backup of all Scheduler tasks and settings.",
-        hint_import: "Choose a previously saved JSON backup file and click \"Upload\" to restore tasks and settings into the form.",
+        hint_export: "Download a local JSON backup of all Scheduler tasks and settings. When \"Include custom scripts (.sh)\" is checked, custom .sh scripts from /jffs/scripts/ referenced by your tasks are also bundled into the backup.",
+        hint_import: "Choose a previously saved JSON backup file and click \"Upload\" to restore tasks and settings. If the backup includes custom scripts, Scheduler will offer to restore them to /jffs/scripts/ (with sh -n validation and overwrite confirmation).",
+        lbl_export_include_scripts: "Include custom scripts (.sh)",
+        backup_export_reading: "Reading scripts for backup ({cur}/{total}): {name}...",
+        backup_export_done: "Backup saved: {tasks} task(s), {scripts} script(s).",
+        backup_export_skipped_alert: "Backup saved ({included} script(s) included).\n\nSkipped scripts:\n- {skipped}",
+        backup_err_non_sh: "only .sh files are supported",
+        backup_err_invalid_entry: "invalid script entry in backup file",
+        backup_err_duplicate: "duplicate script name",
+        backup_import_checking: "Checking existing scripts in /jffs/scripts/...",
+        backup_import_writing: "Restoring script ({cur}/{total}): {name}...",
+        confirm_import_scripts: "The backup contains custom scripts ({count}):\n{list}\n\nRestore them to /jffs/scripts/?\n(Click Cancel to restore only settings and the task list.)",
+        confirm_import_overwrite: "The following script files already exist on the router ({count}):\n{list}\n\nOverwrite existing files from the backup?\n(Click Cancel to skip existing files and write only missing ones.)",
+        import_report_header: "Backup loaded and applied immediately to the active schedule.",
+        import_report_restored: "Restored scripts ({count}):\n- {list}",
+        import_report_skipped_existing: "Skipped existing scripts ({count}):\n- {list}",
+        import_report_failed: "Failed / skipped scripts ({count}):\n- {list}",
+        import_status_summary: "Applied: {tasks} task(s), {restored} script(s) restored, {skipped} skipped.",
 
         lbl_upload_script: "Upload Script (.sh)",
         btn_choose_sh: "Choose .sh file...",
@@ -1346,8 +1384,9 @@ var saveQueued = false;
 var togglingRowIndex = -1;
 var authStartTs = Date.now();
 var autologoutMinutes = 0;
-var ADDON_VERSION = "1.1.1";
+var ADDON_VERSION = "1.2.0";
 var statusVersionSynced = false;
+var isBackupBusy = false;
 
 var SCRIPT_MAX_BYTES = 16384;
 var SCRIPT_CHUNK_SIZE = 1800;
@@ -1367,7 +1406,7 @@ var viewedScriptRaw = "";
 var viewedScriptReqId = "";
 
 var routerStatus = {
-    version: "1.1.1",
+    version: "1.2.0",
     enabled: 1,
     service_status: "running",
     crond_running: true,
@@ -3572,7 +3611,7 @@ function checkAddonUpdate() {
     var statusTxt = document.getElementById("ui_update_status_text");
     var badge = document.getElementById("ui_update_badge");
     var btnUp = document.getElementById("btn_do_update");
-    var current = routerStatus.version || "1.1.1";
+    var current = routerStatus.version || "1.2.0";
     if (statusTxt) {
         statusTxt.style.color = "#CCCCCC";
         statusTxt.textContent = t("update_checking");
@@ -3652,18 +3691,93 @@ function runAddonUpdate() {
     }, false);
 }
 
-function exportBackupJson() {
-    var en1 = document.getElementById("sched_enable_1");
-    var backupPayload = {
-        addon: "asuswrt-merlin-scheduler",
-        version: routerStatus.version || "1.1.1",
-        exported_at: new Date().toISOString(),
-        settings: {
-            enabled: (en1 && en1.checked) ? 1 : 0
-        },
-        tasks: managedTasks
-    };
+function utf8ByteLength(str) {
+    return unescape(encodeURIComponent(String(str || ""))).length;
+}
 
+function hasBinaryControlChars(str) {
+    var s = String(str || "");
+    for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        if (c === 0 || (c < 32 && c !== 9 && c !== 10 && c !== 13)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function extractAllTaskJffsScriptNames(tasks) {
+    var result = [];
+    var seen = {};
+    if (!Array.isArray(tasks)) return result;
+    var re = /(?:^|[\s'"=;|&])\/jffs\/scripts\/([a-zA-Z0-9][a-zA-Z0-9._-]*)(?=$|[\s'"=;|&])/g;
+    for (var i = 0; i < tasks.length; i++) {
+        var cmd = tasks[i] && tasks[i].command ? String(tasks[i].command) : "";
+        if (!cmd) continue;
+        re.lastIndex = 0;
+        var m;
+        while ((m = re.exec(cmd)) !== null) {
+            var fname = m[1];
+            if (!fname || fname.indexOf("..") !== -1 || isReservedScriptName(fname)) continue;
+            if (!seen[fname]) {
+                seen[fname] = true;
+                result.push(fname);
+            }
+        }
+    }
+    return result;
+}
+
+function readScriptFromRouter(scriptName, onDone) {
+    var reqId = "bkr_" + Date.now() + "_" + (++xhrReqSeq);
+    submitViaMerlinApi("scheduler_sh_read", 0, {
+        scheduler_scr_req_id: reqId,
+        scheduler_scr_name: scriptName
+    }, function() {
+        pollScriptResult(reqId, 35, 250, onDone, function() {
+            onDone({ ok: false, code: "timeout", error: t("script_view_err_timeout") });
+        });
+    }, true);
+}
+
+function refreshDiscoveredScriptsFromRouter(onDone) {
+    var refTok = "bkrf_" + Date.now() + "_" + (++xhrReqSeq);
+    submitViaMerlinApi("scheduler_refresh", 0, {
+        scheduler_save_tok: refTok
+    }, function() {
+        pollStatusForToken(refTok, 20, 250, function(parsed) {
+            if (parsed && Array.isArray(parsed.discovered_scripts)) {
+                discoveredScripts = parsed.discovered_scripts;
+            }
+            if (typeof onDone === "function") onDone();
+        }, function() {
+            if (typeof onDone === "function") onDone();
+        });
+    }, true);
+}
+
+function setBackupBusy(mode, busy, statusText) {
+    isBackupBusy = !!busy;
+    var btnExp = document.getElementById("btn_export_backup");
+    var btnImp = document.getElementById("btn_import_backup");
+    if (btnExp) btnExp.disabled = isBackupBusy;
+    if (btnImp) btnImp.disabled = isBackupBusy;
+
+    var statusId = (mode === "import") ? "ui_backup_import_status" : "ui_backup_export_status";
+    var statusEl = document.getElementById(statusId);
+    if (statusEl) {
+        if (statusText) {
+            statusEl.textContent = statusText;
+            statusEl.style.color = isBackupBusy ? "#FFCC00" : "#98FB98";
+            statusEl.style.display = "block";
+        } else {
+            statusEl.textContent = "";
+            statusEl.style.display = "none";
+        }
+    }
+}
+
+function triggerBackupDownload(backupPayload) {
     var jsonStr = JSON.stringify(backupPayload, null, 2);
     var blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
     var url = URL.createObjectURL(blob);
@@ -3677,7 +3791,145 @@ function exportBackupJson() {
     setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
 }
 
+function exportBackupJson() {
+    if (isBackupBusy) return;
+    var en1 = document.getElementById("sched_enable_1");
+    var incEl = document.getElementById("chk_export_include_scripts");
+    var includeScripts = !!(incEl && incEl.checked);
+
+    var backupPayload = {
+        addon: "asuswrt-merlin-scheduler",
+        version: routerStatus.version || "1.2.0",
+        exported_at: new Date().toISOString(),
+        settings: {
+            enabled: (en1 && en1.checked) ? 1 : 0
+        },
+        tasks: managedTasks
+    };
+
+    if (!includeScripts) {
+        setBackupBusy("export", false, t("backup_export_done", {
+            tasks: managedTasks.length,
+            scripts: 0
+        }));
+        triggerBackupDownload(backupPayload);
+        return;
+    }
+
+    var candidateNames = extractAllTaskJffsScriptNames(managedTasks);
+    var toRead = [];
+    var skipped = [];
+    for (var i = 0; i < candidateNames.length; i++) {
+        var cname = candidateNames[i];
+        if (!/\.sh$/i.test(cname)) {
+            skipped.push(cname + " (" + t("backup_err_non_sh") + ")");
+            continue;
+        }
+        var vc = validateScriptFilename(cname);
+        if (!vc.ok) {
+            skipped.push(cname + " (" + vc.error + ")");
+            continue;
+        }
+        toRead.push(cname);
+    }
+
+    if (toRead.length === 0) {
+        backupPayload.scripts = [];
+        setBackupBusy("export", false, t("backup_export_done", {
+            tasks: managedTasks.length,
+            scripts: 0
+        }));
+        triggerBackupDownload(backupPayload);
+        if (skipped.length > 0) {
+            alert(t("backup_export_skipped_alert", {
+                included: 0,
+                skipped: skipped.join("\n- ")
+            }));
+        }
+        return;
+    }
+
+    var exportedScripts = [];
+    setBackupBusy("export", true, t("backup_export_reading", {
+        cur: 1,
+        total: toRead.length,
+        name: toRead[0]
+    }));
+
+    function readNext(idx) {
+        if (idx >= toRead.length) {
+            backupPayload.scripts = exportedScripts;
+            setBackupBusy("export", false, t("backup_export_done", {
+                tasks: managedTasks.length,
+                scripts: exportedScripts.length
+            }));
+            triggerBackupDownload(backupPayload);
+            if (skipped.length > 0) {
+                alert(t("backup_export_skipped_alert", {
+                    included: exportedScripts.length,
+                    skipped: skipped.join("\n- ")
+                }));
+            }
+            return;
+        }
+
+        var fname = toRead[idx];
+        setBackupBusy("export", true, t("backup_export_reading", {
+            cur: idx + 1,
+            total: toRead.length,
+            name: fname
+        }));
+
+        readScriptFromRouter(fname, function(res) {
+            if (!res || !res.ok) {
+                skipped.push(fname + " (" + ((res && (res.error || res.code)) || t("upload_valid_err")) + ")");
+                readNext(idx + 1);
+                return;
+            }
+            if (res.truncated || Number(res.size || 0) > SCRIPT_MAX_BYTES) {
+                skipped.push(fname + " (" + t("upload_err_too_large", {
+                    size: formatBytesHuman(res.size || SCRIPT_MAX_BYTES),
+                    max: formatBytesHuman(SCRIPT_MAX_BYTES)
+                }) + ")");
+                readNext(idx + 1);
+                return;
+            }
+            var contentLf = String(res.content || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+            if (!contentLf.trim()) {
+                skipped.push(fname + " (" + t("upload_err_empty") + ")");
+                readNext(idx + 1);
+                return;
+            }
+            if (hasBinaryControlChars(contentLf)) {
+                skipped.push(fname + " (" + t("upload_err_binary") + ")");
+                readNext(idx + 1);
+                return;
+            }
+            if (contentLf.slice(-1) !== "\n" && utf8ByteLength(contentLf + "\n") <= SCRIPT_MAX_BYTES) {
+                contentLf = contentLf + "\n";
+            }
+            var byteLen = utf8ByteLength(contentLf);
+            if (byteLen > SCRIPT_MAX_BYTES) {
+                skipped.push(fname + " (" + t("upload_err_too_large", {
+                    size: formatBytesHuman(byteLen),
+                    max: formatBytesHuman(SCRIPT_MAX_BYTES)
+                }) + ")");
+                readNext(idx + 1);
+                return;
+            }
+            exportedScripts.push({
+                name: fname,
+                content: contentLf
+            });
+            readNext(idx + 1);
+        });
+    }
+
+    readNext(0);
+}
+
 function uploadRestoreFile() {
+    if (isBackupBusy) return;
     var fileInput = document.getElementById("backup_restore_file");
     if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
         alert(t("err_select_file"));
@@ -3698,18 +3950,13 @@ function uploadRestoreFile() {
 }
 
 function validateAndApplyRestore(data) {
+    if (isBackupBusy) return;
     if (!data || typeof data !== "object" || (data.addon !== "asuswrt-merlin-scheduler" && !Array.isArray(data.tasks))) {
         alert(t("import_invalid_json"));
         return;
     }
     var s = data.settings || {};
-    var en1 = document.getElementById("sched_enable_1");
-    var en0 = document.getElementById("sched_enable_0");
     var enVal = (s.enabled === 0 || s.enabled === false) ? 0 : 1;
-    if (en1 && en0) {
-        en1.checked = (enVal === 1);
-        en0.checked = (enVal === 0);
-    }
 
     var rawTasks = Array.isArray(data.tasks) ? data.tasks : [];
     var restored = [];
@@ -3725,10 +3972,188 @@ function validateAndApplyRestore(data) {
         });
     }
 
-    managedTasks = restored;
-    renderManagedTasksTable();
-    saveAndApplySilent(function() {
-        alert(t("import_success"));
+    function applySettingsAndTasks(callback) {
+        var en1 = document.getElementById("sched_enable_1");
+        var en0 = document.getElementById("sched_enable_0");
+        if (en1 && en0) {
+            en1.checked = (enVal === 1);
+            en0.checked = (enVal === 0);
+        }
+        managedTasks = restored;
+        renderManagedTasksTable();
+        saveAndApplySilent(callback);
+    }
+
+    var rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
+    if (rawScripts.length === 0) {
+        setBackupBusy("import", false, "");
+        applySettingsAndTasks(function() {
+            alert(t("import_success"));
+        });
+        return;
+    }
+
+    var validScripts = [];
+    var failedReport = [];
+    var seenNames = {};
+    for (var j = 0; j < rawScripts.length && j < 64; j++) {
+        var item = rawScripts[j];
+        if (!item || typeof item !== "object" || typeof item.name !== "string" || typeof item.content !== "string") {
+            failedReport.push("#" + (j + 1) + " (" + t("backup_err_invalid_entry") + ")");
+            continue;
+        }
+        var sName = item.name.trim();
+        var nc = validateScriptFilename(sName);
+        if (!nc.ok) {
+            failedReport.push((sName || ("#" + (j + 1))) + " (" + nc.error + ")");
+            continue;
+        }
+        if (seenNames[sName]) {
+            failedReport.push(sName + " (" + t("backup_err_duplicate") + ")");
+            continue;
+        }
+        seenNames[sName] = true;
+
+        var rawContent = item.content;
+        if (rawContent.charCodeAt(0) === 0xFEFF) {
+            rawContent = rawContent.slice(1);
+        }
+        var contentLf = rawContent.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        if (!contentLf.trim()) {
+            failedReport.push(sName + " (" + t("upload_err_empty") + ")");
+            continue;
+        }
+        if (hasBinaryControlChars(contentLf)) {
+            failedReport.push(sName + " (" + t("upload_err_binary") + ")");
+            continue;
+        }
+        if (contentLf.slice(-1) !== "\n" && utf8ByteLength(contentLf + "\n") <= SCRIPT_MAX_BYTES) {
+            contentLf = contentLf + "\n";
+        }
+        var sBytes = utf8ByteLength(contentLf);
+        if (sBytes > SCRIPT_MAX_BYTES) {
+            failedReport.push(sName + " (" + t("upload_err_too_large", {
+                size: formatBytesHuman(sBytes),
+                max: formatBytesHuman(SCRIPT_MAX_BYTES)
+            }) + ")");
+            continue;
+        }
+        validScripts.push({
+            name: sName,
+            contentLf: contentLf
+        });
+    }
+
+    function applyTasksAndFinish(restoredNames, skippedExistingNames, failedList) {
+        var skippedTotal = skippedExistingNames.length + failedList.length;
+        setBackupBusy("import", false, t("import_status_summary", {
+            tasks: restored.length,
+            restored: restoredNames.length,
+            skipped: skippedTotal
+        }));
+
+        var parts = [t("import_report_header")];
+        if (restoredNames.length > 0) {
+            parts.push(t("import_report_restored", {
+                count: restoredNames.length,
+                list: restoredNames.join("\n- ")
+            }));
+        }
+        if (skippedExistingNames.length > 0) {
+            parts.push(t("import_report_skipped_existing", {
+                count: skippedExistingNames.length,
+                list: skippedExistingNames.join("\n- ")
+            }));
+        }
+        if (failedList.length > 0) {
+            parts.push(t("import_report_failed", {
+                count: failedList.length,
+                list: failedList.join("\n- ")
+            }));
+        }
+        var reportText = parts.join("\n\n");
+
+        applySettingsAndTasks(function() {
+            alert(reportText);
+        });
+    }
+
+    if (validScripts.length === 0) {
+        applyTasksAndFinish([], [], failedReport);
+        return;
+    }
+
+    var validNames = [];
+    for (var v = 0; v < validScripts.length; v++) {
+        validNames.push(validScripts[v].name);
+    }
+
+    if (!confirm(t("confirm_import_scripts", {
+        count: validScripts.length,
+        list: validNames.join(", ")
+    }))) {
+        setBackupBusy("import", false, "");
+        applySettingsAndTasks(function() {
+            alert(t("import_success"));
+        });
+        return;
+    }
+
+    setBackupBusy("import", true, t("backup_import_checking"));
+    refreshDiscoveredScriptsFromRouter(function() {
+        var conflicts = [];
+        for (var c = 0; c < validScripts.length; c++) {
+            if (isDiscoveredScriptName(validScripts[c].name)) {
+                conflicts.push("/jffs/scripts/" + validScripts[c].name);
+            }
+        }
+
+        var overwriteExisting = false;
+        if (conflicts.length > 0) {
+            overwriteExisting = confirm(t("confirm_import_overwrite", {
+                count: conflicts.length,
+                list: conflicts.join("\n")
+            }));
+        }
+
+        var restoredNames = [];
+        var skippedExistingNames = [];
+
+        function writeNext(idx) {
+            if (idx >= validScripts.length) {
+                applyTasksAndFinish(restoredNames, skippedExistingNames, failedReport);
+                return;
+            }
+            var sc = validScripts[idx];
+            if (!overwriteExisting && isDiscoveredScriptName(sc.name)) {
+                skippedExistingNames.push(sc.name);
+                writeNext(idx + 1);
+                return;
+            }
+
+            setBackupBusy("import", true, t("backup_import_writing", {
+                cur: idx + 1,
+                total: validScripts.length,
+                name: sc.name
+            }));
+
+            saveStagedScriptToRouter({
+                targetName: sc.name,
+                contentLf: sc.contentLf
+            }, overwriteExisting, function() {
+                restoredNames.push(sc.name);
+                writeNext(idx + 1);
+            }, function(errRes) {
+                if (errRes && errRes.code === "exists" && !overwriteExisting) {
+                    skippedExistingNames.push(sc.name);
+                } else {
+                    failedReport.push(sc.name + " (" + ((errRes && (errRes.error || errRes.code)) || t("upload_valid_err")) + ")");
+                }
+                writeNext(idx + 1);
+            });
+        }
+
+        writeNext(0);
     });
 }
 

@@ -534,14 +534,14 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
     def test_check_update_ok_when_remote_newer(self):
         curl_mock = os.path.join(self.sb.bin_dir, "curl")
         with open(curl_mock, "w", encoding="utf-8", newline="\n") as f:
-            f.write('#!/bin/sh\necho \'VERSION="1.2.0"\'\n')
+            f.write('#!/bin/sh\necho \'VERSION="1.3.0"\'\n')
         os.chmod(curl_mock, 0o755)
 
         res = self.sb.run("check_update")
         self.assertEqual(res.returncode, 0, res.stderr)
         data = json.loads(res.stdout)
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["latest_version"], "1.2.0")
+        self.assertEqual(data["latest_version"], "1.3.0")
         self.assertTrue(data["update_available"])
 
     def _stage_script_transient(self, req_id, name, raw_bytes, overwrite=False, chunk_size=1800):
@@ -745,6 +745,85 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         self.assertIn("awg_enabled 1", cs)
         self.assertNotIn("scheduler_", cs)
 
+    def test_script_read_binary_rejection_and_backup_roundtrip(self):
+        # 1. Binary file with NUL bytes must be rejected by cmd_script_read
+        bin_path = os.path.join(self.sb.jffs_scripts, "bin-file.sh")
+        with open(bin_path, "wb") as f:
+            f.write(b"#!/bin/sh\x00echo binary\n")
+        with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
+            f.write("scheduler_scr_req_id bkr_bin\nscheduler_scr_name bin-file.sh\n")
+        res_bin = self.sb.run("service_event scheduler scheduler_sh_read")
+        self.assertEqual(res_bin.returncode, 0, res_bin.stderr)
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+            rb = json.load(f)
+        self.assertFalse(rb["ok"])
+        self.assertEqual(rb["code"], "binary")
+
+        # 2. Backup roundtrip: create two custom scripts, read both via scheduler_sh_read
+        s1_path = os.path.join(self.sb.jffs_scripts, "bk-alpha.sh")
+        s2_path = os.path.join(self.sb.jffs_scripts, "bk-beta.sh")
+        s1_content = "#!/bin/sh\necho alpha_orig\n"
+        s2_content = "#!/bin/sh\necho beta_orig\n"
+        with open(s1_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(s1_content)
+        with open(s2_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(s2_content)
+
+        bundled = {}
+        for idx, sname in enumerate(["bk-alpha.sh", "bk-beta.sh"], start=1):
+            with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
+                f.write(f"scheduler_scr_req_id bkr_{idx}\nscheduler_scr_name {sname}\n")
+            rr = self.sb.run("service_event scheduler scheduler_sh_read")
+            self.assertEqual(rr.returncode, 0, rr.stderr)
+            with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+                rd = json.load(f)
+            self.assertTrue(rd["ok"], rd)
+            content_lf = rd["content"] if rd["content"].endswith("\n") else rd["content"] + "\n"
+            bundled[sname] = content_lf
+
+        # Delete bk-alpha.sh and modify bk-beta.sh locally
+        os.remove(s1_path)
+        with open(s2_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("#!/bin/sh\necho beta_modified\n")
+
+        # 3. Restore with overwrite=0 -> missing bk-alpha.sh restored (LF, 0755), existing bk-beta.sh rejected with exists & kept
+        self._stage_script_transient("rst_1", "bk-alpha.sh", bundled["bk-alpha.sh"].encode("utf-8"), overwrite=False)
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+            rs1 = json.load(f)
+        self.assertTrue(rs1["ok"])
+        self.assertTrue(rs1["executable"])
+        with open(s1_path, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), s1_content)
+
+        self._stage_script_transient("rst_2", "bk-beta.sh", bundled["bk-beta.sh"].encode("utf-8"), overwrite=False)
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+            rs2 = json.load(f)
+        self.assertFalse(rs2["ok"])
+        self.assertEqual(rs2["code"], "exists")
+        with open(s2_path, "r", encoding="utf-8") as f:
+            self.assertIn("beta_modified", f.read())
+
+        # 4. Restore bk-beta.sh with overwrite=1 -> overwritten cleanly
+        self._stage_script_transient("rst_3", "bk-beta.sh", bundled["bk-beta.sh"].encode("utf-8"), overwrite=True)
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+            rs3 = json.load(f)
+        self.assertTrue(rs3["ok"])
+        with open(s2_path, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), s2_content)
+
+        # 5. Broken syntax entry in backup fails sh -n without touching existing file
+        self._stage_script_transient("rst_4", "bk-beta.sh", b"#!/bin/sh\nif true; then\n", overwrite=True)
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
+            rs4 = json.load(f)
+        self.assertFalse(rs4["ok"])
+        self.assertEqual(rs4["code"], "syntax")
+        with open(s2_path, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), s2_content)
+
 
 class Tier3WebUIStaticAuditTests(unittest.TestCase):
     @classmethod
@@ -882,8 +961,33 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
             "scheduler_sh_read",
             "scheduler_sh_del",
             "/user/scheduler_sh.htm",
+            "chk_export_include_scripts",
+            "ui_backup_export_status",
+            "ui_backup_import_status",
+            "extractAllTaskJffsScriptNames",
+            "readScriptFromRouter",
+            "refreshDiscoveredScriptsFromRouter",
+            "utf8ByteLength",
+            "hasBinaryControlChars",
+            "confirm_import_scripts",
+            "confirm_import_overwrite",
         ]:
-            self.assertIn(token, self.html, f"Missing expected script upload/viewer feature: {token}")
+            self.assertIn(token, self.html, f"Missing expected script upload/viewer/backup feature: {token}")
+
+        # Backup include-scripts checkbox must be checked by default
+        self.assertRegex(self.html, r'<input\b[^>]*id="chk_export_include_scripts"[^>]*checked="checked"')
+
+        # Version parity across scheduler.sh, install.sh, and scheduler_page.asp
+        with open(INSTALL_SH, "r", encoding="utf-8") as inf:
+            inst_src = inf.read()
+        m_sh = re.search(r'^VERSION="([^"]+)"', sh_src, re.MULTILINE)
+        m_in = re.search(r'^VERSION="([^"]+)"', inst_src, re.MULTILINE)
+        m_ui = re.search(r'var\s+ADDON_VERSION\s*=\s*"([^"]+)"', self.html)
+        self.assertIsNotNone(m_sh)
+        self.assertIsNotNone(m_in)
+        self.assertIsNotNone(m_ui)
+        self.assertEqual(m_sh.group(1), m_in.group(1))
+        self.assertEqual(m_sh.group(1), m_ui.group(1))
 
         # Asuswrt-Merlin httpd check_xss_blacklist() strips action_script/URLs containing "script"
         for action_name in re.findall(r'submitViaMerlinApi\("([^"]+)"', self.html):

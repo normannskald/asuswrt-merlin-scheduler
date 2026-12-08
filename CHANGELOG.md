@@ -2,6 +2,15 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.2.0] - 2026-12-08
+
+### Added
+- **Optional Custom `.sh` Scripts Bundling in Backup & Restore**: Added an **Include custom scripts (.sh)** / **Включить пользовательские скрипты (.sh)** checkbox next to **Save setting** (enabled by default). When checked, JSON backups automatically read and bundle the contents of custom `.sh` scripts from `/jffs/scripts/` referenced by Scheduler's tasks (excluding reserved Asuswrt-Merlin firmware hooks).
+- **Guided Script Restoration & Conflict Protection on Import**: When importing a backup JSON that contains bundled `scripts`, Scheduler prompts whether to restore them to `/jffs/scripts/` (Cancel restores only settings and tasks), checks the router for existing filenames and asks once whether to overwrite conflicts or skip existing files, applies standard validation (`≤ 16 KB`, non-binary UTF-8, `CRLF → LF`, `chmod 755`, router-side `sh -n` check, reserved hook protection), and displays a detailed summary report with live progress indicators.
+
+### Fixed
+- **Binary File Guard on Script Read (`cmd_script_read`)**: Added NUL-byte detection to `cmd_script_read` in `scheduler.sh` so binary files in `/jffs/scripts/` are rejected cleanly with `code="binary"` during both script viewing and backup export.
+
 ## [1.1.1] - 2026-12-08
 
 ### Fixed

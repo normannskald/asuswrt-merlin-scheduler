@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.1.1"
+VERSION="1.2.0"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 
@@ -1313,6 +1313,13 @@ cmd_script_read() {
 
     local size=$(wc -c < "$target" 2>/dev/null | tr -cd '0-9')
     [ -z "$size" ] && size=0
+    local nonnul_bytes=$(tr -d '\000' < "$target" 2>/dev/null | wc -c | tr -cd '0-9')
+    [ -z "$nonnul_bytes" ] && nonnul_bytes=0
+    if [ "$nonnul_bytes" -ne "$size" ]; then
+        write_script_result_json "$req_id" "read" "false" "binary" "$SCR_NAME" "$target" "$size" "true" "false" "false" "" "Binary file detected (NUL bytes are not allowed in shell scripts)."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
     local is_exec="false"
     [ -x "$target" ] && is_exec="true"
     local truncated="false"
