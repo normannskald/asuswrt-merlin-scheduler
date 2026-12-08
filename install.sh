@@ -8,7 +8,7 @@
 
 set -e
 
-VERSION="1.0.0"
+VERSION="1.0.1"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 ADDON_DIR="/jffs/addons/scheduler"
@@ -105,7 +105,7 @@ cmd_install() {
         cat << 'EOF' > "${ADDON_DIR}/scheduler.conf"
 ENABLED="1"
 SLOT="none"
-VERSION="1.0.0"
+VERSION="1.0.1"
 LAST_UPDATE=""
 EOF
         chmod 644 "${ADDON_DIR}/scheduler.conf"

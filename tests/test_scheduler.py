@@ -105,6 +105,7 @@ class RouterSandbox:
         self.syslog_path = os.path.join(self.root, "syslog.log")
         self.menutree_tmp = os.path.join(self.root, "menuTree.js")
         self.lockfile = os.path.join(self.root, "menutree.lock")
+        self.save_tok_file = os.path.join(self.root, "scheduler_save_tok")
         self.crontab_file = os.path.join(self.root, "crontabs.txt")
 
         os.makedirs(self.bin_dir, exist_ok=True)
@@ -240,6 +241,7 @@ fi
         env["SCHED_SYSLOG_PATH"] = to_posix_path(self.syslog_path)
         env["SCHED_MENUTREE_TMP"] = to_posix_path(self.menutree_tmp)
         env["SCHED_LOCKFILE"] = to_posix_path(self.lockfile)
+        env["SCHED_SAVE_TOK_FILE"] = to_posix_path(self.save_tok_file)
         if extra_env:
             env.update(extra_env)
 
@@ -433,7 +435,7 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         ]
         b64 = base64.b64encode(json.dumps(tasks).encode("utf-8")).decode("ascii")
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
-            f.write(f"scheduler_enable 1\nscheduler_tasks_b64 {b64}\n")
+            f.write(f"scheduler_enable 1\nscheduler_tasks_b64 {b64}\nscheduler_save_tok tok_apply_1\n")
 
         res = self.sb.run("apply")
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -444,6 +446,22 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         self.assertIn("awg_enabled 1", cs)
         self.assertIn("splitdns_mode custom", cs)
         self.assertNotIn("scheduler_", cs)
+
+        # Verify status JSON received save_tok during apply
+        with open(os.path.join(self.sb.www_user, "scheduler_status.htm"), "r", encoding="utf-8") as f:
+            stat_json = json.load(f)
+        self.assertEqual(stat_json.get("save_tok"), "tok_apply_1")
+
+        # Verify refresh also consumes scheduler_save_tok cleanly
+        with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
+            f.write("scheduler_save_tok tok_refresh_2\n")
+        res_ref = self.sb.run("refresh")
+        self.assertEqual(res_ref.returncode, 0, res_ref.stderr)
+        with open(self.sb.custom_settings, "r", encoding="utf-8") as f:
+            self.assertNotIn("scheduler_", f.read())
+        with open(os.path.join(self.sb.www_user, "scheduler_status.htm"), "r", encoding="utf-8") as f:
+            stat_json2 = json.load(f)
+        self.assertEqual(stat_json2.get("save_tok"), "tok_refresh_2")
 
         # Verify syslog JSON
         with open(os.path.join(self.sb.www_user, "scheduler_syslog.htm"), "r", encoding="utf-8") as f:
@@ -627,6 +645,13 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
             sh_src = sf.read()
         self.assertIn('sh "$ADDON_DIR/scheduler.sh" mount_ui', sh_src)
         self.assertIn('sh "$ADDON_DIR/scheduler.sh" apply', sh_src)
+
+        # Verify silent /start_apply.htm + flag="background" RPC & save_tok polling
+        self.assertNotIn("/applyapp.cgi", self.html)
+        self.assertIn('name="flag"', self.html)
+        self.assertIn('form.flag.value = "background"', self.html)
+        self.assertIn("scheduler_save_tok", self.html)
+        self.assertIn("pollStatusForToken", self.html)
 
 
 def run_suite(selected_tier=0, verbose=False):

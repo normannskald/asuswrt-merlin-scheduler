@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.0.0"
+VERSION="1.0.1"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 
@@ -23,6 +23,7 @@ SYSLOG_PATH="${SCHED_SYSLOG_PATH:-/tmp/syslog.log}"
 MENUTREE_TMP="${SCHED_MENUTREE_TMP:-/tmp/menuTree.js}"
 MENUTREE_WWW="${SCHED_MENUTREE_WWW:-/www/require/modules/menuTree.js}"
 LOCKFILE="${SCHED_LOCKFILE:-/tmp/.scheduler_menutree.lock}"
+SAVE_TOK_FILE="${SCHED_SAVE_TOK_FILE:-/tmp/scheduler_save_tok}"
 RUN_TIMEOUT="${SCHED_RUN_TIMEOUT:-30}"
 
 CONF_FILE="$ADDON_DIR/scheduler.conf"
@@ -665,10 +666,16 @@ update_status() {
 
     local router_time=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "")
 
+    local cur_tok="$SAVE_TOK"
+    if [ -z "$cur_tok" ] && [ -f "$SAVE_TOK_FILE" ]; then
+        cur_tok=$(cat "$SAVE_TOK_FILE" 2>/dev/null | tr -cd 'a-zA-Z0-9_-')
+    fi
+
     local tmp_stat="/tmp/scheduler_status.tmp.$$"
     cat << EOF > "$tmp_stat"
 {
   "version": "$VERSION",
+  "save_tok": "$cur_tok",
   "enabled": ${ENABLED:-0},
   "service_status": "$([ "${ENABLED:-0}" = "1" ] && echo "running" || echo "stopped")",
   "crond_running": $crond_running,
@@ -691,6 +698,7 @@ EOF
 # --- Transient Settings Handling ---
 RUN_CMD_B64=""
 RUN_REQ_ID=""
+SAVE_TOK=""
 
 decode_b64() {
     local b64_data=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9+/=')
@@ -741,6 +749,12 @@ parse_transient_settings() {
                 ;;
             scheduler_run_req_id)
                 RUN_REQ_ID=$(printf '%s' "$val" | tr -cd 'a-zA-Z0-9_-')
+                ;;
+            scheduler_save_tok)
+                SAVE_TOK=$(printf '%s' "$val" | tr -cd 'a-zA-Z0-9_-')
+                if [ -n "$SAVE_TOK" ]; then
+                    printf '%s\n' "$SAVE_TOK" > "$SAVE_TOK_FILE" 2>/dev/null || true
+                fi
                 ;;
         esac
     done < "$trans_file"
@@ -1099,6 +1113,7 @@ cmd_apply() {
 
 cmd_refresh() {
     load_config
+    consume_transient_settings
     update_status
     generate_syslog_json
 }

@@ -2,6 +2,12 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.0.1] - 2026-12-08
+
+### Fixed
+- **Disappearing tasks on immediate save & broken silent actions**: Switched silent form submissions (`saveAndApplySilent`, `runTaskNow`, `refreshAllFromRouter`, `checkAddonUpdate` fallback) from `/applyapp.cgi` to `/start_apply.htm` with `flag="background"` and `action_wait="0"`. Because `/applyapp.cgi` only wrote `amng_custom` without invoking `notify_services()`, `service-event` never ran and `scheduler_status.htm` remained stale, causing newly saved tasks to vanish on status reload. `/start_apply.htm` + `flag="background"` triggers `service-event` reliably without showing the blocking loading overlay or reloading the page.
+- **Save-apply race protection (`save_tok`)**: Added a monotonic transient `scheduler_save_tok` echoed into `scheduler_status.htm` (`save_tok`) and polled via `pollStatusForToken()` after iframe load, preventing stale status snapshots from overwriting newly saved changes and preventing `304` ETag cache hits with sequence-numbered `xhrGet` cache-busters.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
