@@ -562,9 +562,9 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 1. Valid CRLF script -> ok=True, exists=False, NO write to jffs_scripts
         valid_crlf = b"#!/bin/sh\r\necho 'hello world'\r\nexit 0\r\n"
         self._stage_script_transient("chk_1", "staged-valid.sh", valid_crlf)
-        res = self.sb.run("service_event scheduler scheduler_script_check")
+        res = self.sb.run("service_event scheduler scheduler_sh_check")
         self.assertEqual(res.returncode, 0, res.stderr)
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r1 = json.load(f)
         self.assertEqual(r1["req_id"], "chk_1")
         self.assertTrue(r1["ok"])
@@ -576,9 +576,9 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         with open(existing_path, "r", encoding="utf-8") as f:
             orig_existing = f.read()
         self._stage_script_transient("chk_2", "awg-nightly-restart.sh", b"#!/bin/sh\necho changed\n")
-        res2 = self.sb.run("service_event scheduler scheduler_script_check")
+        res2 = self.sb.run("service_event scheduler scheduler_sh_check")
         self.assertEqual(res2.returncode, 0, res2.stderr)
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r2 = json.load(f)
         self.assertTrue(r2["ok"])
         self.assertTrue(r2["exists"])
@@ -588,9 +588,9 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 3. Syntax error -> ok=False, code="syntax", error mentions filename (not /tmp/...), no JFFS write
         bad_syntax = b"#!/bin/sh\nif true; then\n  echo missing fi\n"
         self._stage_script_transient("chk_3", "broken-syntax.sh", bad_syntax)
-        res3 = self.sb.run("service_event scheduler scheduler_script_check")
+        res3 = self.sb.run("service_event scheduler scheduler_sh_check")
         self.assertEqual(res3.returncode, 0, res3.stderr)
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r3 = json.load(f)
         self.assertFalse(r3["ok"])
         self.assertEqual(r3["code"], "syntax")
@@ -600,8 +600,8 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
 
         # 4. Binary NUL byte rejection
         self._stage_script_transient("chk_4", "bin-test.sh", b"#!/bin/sh\x00echo bad\n")
-        self.sb.run("service_event scheduler scheduler_script_check")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_check")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r4 = json.load(f)
         self.assertFalse(r4["ok"])
         self.assertEqual(r4["code"], "binary")
@@ -609,16 +609,16 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 5. Reserved firmware hook rejection
         for idx, rname in enumerate(["services-start", "firewall-start.sh"], start=5):
             self._stage_script_transient(f"chk_{idx}", rname, b"#!/bin/sh\necho hi\n")
-            self.sb.run("service_event scheduler scheduler_script_check")
-            with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+            self.sb.run("service_event scheduler scheduler_sh_check")
+            with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
                 rr = json.load(f)
             self.assertFalse(rr["ok"])
             self.assertEqual(rr["code"], "reserved")
 
         # 6. Path traversal rejection
         self._stage_script_transient("chk_7", "../evil.sh", b"#!/bin/sh\necho hi\n")
-        self.sb.run("service_event scheduler scheduler_script_check")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_check")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r7 = json.load(f)
         self.assertFalse(r7["ok"])
         self.assertEqual(r7["code"], "invalid_name")
@@ -626,8 +626,8 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 7. Oversized payload rejection (> 16384 bytes)
         oversized = b"#!/bin/sh\n" + (b"# padding line 1234567890\n" * 700)
         self._stage_script_transient("chk_8", "huge.sh", oversized)
-        self.sb.run("service_event scheduler scheduler_script_check")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_check")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r8 = json.load(f)
         self.assertFalse(r8["ok"])
         self.assertEqual(r8["code"], "too_large")
@@ -645,9 +645,9 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         self.assertGreater(len(script_crlf), 4000)
 
         self._stage_script_transient("sav_1", "multi-chunk.sh", script_crlf, overwrite=False)
-        res = self.sb.run("service_event scheduler scheduler_script_save")
+        res = self.sb.run("service_event scheduler scheduler_sh_save")
         self.assertEqual(res.returncode, 0, res.stderr)
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r1 = json.load(f)
         self.assertTrue(r1["ok"])
         self.assertTrue(r1["executable"])
@@ -665,8 +665,8 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
 
         # 2. Re-saving without overwrite -> code="exists", original untouched
         self._stage_script_transient("sav_2", "multi-chunk.sh", b"#!/bin/sh\necho overwrite_attempt\n", overwrite=False)
-        self.sb.run("service_event scheduler scheduler_script_save")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r2 = json.load(f)
         self.assertFalse(r2["ok"])
         self.assertEqual(r2["code"], "exists")
@@ -675,19 +675,19 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
 
         # 3. Re-saving broken syntax with overwrite=1 -> code="syntax", original valid file untouched
         self._stage_script_transient("sav_3", "multi-chunk.sh", b"#!/bin/sh\nif true; then\n", overwrite=True)
-        self.sb.run("service_event scheduler scheduler_script_save")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r3 = json.load(f)
         self.assertFalse(r3["ok"])
         self.assertEqual(r3["code"], "syntax")
         with open(target, "rb") as f:
             self.assertEqual(f.read(), saved_bytes)
 
-        # 4. Re-saving valid updated script with overwrite=1 -> ok=True
-        updated = b"#!/bin/sh\necho updated_v2\n"
+        # 4. Re-saving valid updated script with overwrite=1 (including $VAR, $(cmd), quotes, %s, backslashes) -> ok=True
+        updated = b'#!/bin/sh\nVAR="val\\n100%s"\necho "updated_v2 $(date) $VAR"\n'
         self._stage_script_transient("sav_4", "multi-chunk.sh", updated, overwrite=True)
-        self.sb.run("service_event scheduler scheduler_script_save")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_save")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             r4 = json.load(f)
         self.assertTrue(r4["ok"])
         with open(target, "rb") as f:
@@ -696,24 +696,25 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 5. Read existing script, nonexistent script, and reserved hook
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
             f.write("scheduler_scr_req_id rd_1\nscheduler_scr_name multi-chunk.sh\n")
-        self.sb.run("service_event scheduler scheduler_script_read")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_read")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             rd1 = json.load(f)
         self.assertTrue(rd1["ok"])
-        self.assertIn("echo updated_v2", rd1["content"])
+        self.assertIn("updated_v2 $(date) $VAR", rd1["content"])
+        self.assertIn("100%s", rd1["content"])
 
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
             f.write("scheduler_scr_req_id rd_2\nscheduler_scr_name missing.sh\n")
-        self.sb.run("service_event scheduler scheduler_script_read")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_read")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             rd2 = json.load(f)
         self.assertFalse(rd2["ok"])
         self.assertEqual(rd2["code"], "not_found")
 
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
             f.write("scheduler_scr_req_id rd_3\nscheduler_scr_name services-start\n")
-        self.sb.run("service_event scheduler scheduler_script_read")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_read")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             rd3 = json.load(f)
         self.assertFalse(rd3["ok"])
         self.assertEqual(rd3["code"], "reserved")
@@ -721,8 +722,8 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         # 6. Delete saved script and verify reserved hook cannot be deleted
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
             f.write("scheduler_scr_req_id del_1\nscheduler_scr_name multi-chunk.sh\n")
-        self.sb.run("service_event scheduler scheduler_script_delete")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_del")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             dl1 = json.load(f)
         self.assertTrue(dl1["ok"])
         self.assertFalse(os.path.exists(target))
@@ -732,8 +733,8 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
 
         with open(self.sb.custom_settings, "a", encoding="utf-8", newline="\n") as f:
             f.write("scheduler_scr_req_id del_2\nscheduler_scr_name services-start\n")
-        self.sb.run("service_event scheduler scheduler_script_delete")
-        with open(os.path.join(self.sb.www_user, "scheduler_script.htm"), "r", encoding="utf-8") as f:
+        self.sb.run("service_event scheduler scheduler_sh_del")
+        with open(os.path.join(self.sb.www_user, "scheduler_sh.htm"), "r", encoding="utf-8") as f:
             dl2 = json.load(f)
         self.assertFalse(dl2["ok"])
         self.assertEqual(dl2["code"], "reserved")
@@ -864,7 +865,7 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
         self.assertLess(idx_reset, idx_apply, "togglingRowIndex must reset before applyParsedStatus(parsed)")
         self.assertIn("renderManagedTasksTable();", save_body)
 
-        # Verify script upload card, viewer modal, and chunked script RPC endpoints
+        # Verify script upload card, viewer modal, Task List header, and XSS-safe RPC endpoints
         for token in [
             "modal_script_file",
             "modal_script_card",
@@ -875,12 +876,20 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
             "script_view_modal",
             "script_view_textarea",
             "btn_script_view_copy",
-            "scheduler_script_check",
-            "scheduler_script_save",
-            "scheduler_script_read",
-            "scheduler_script_delete",
+            "sec_task_list",
+            "scheduler_sh_check",
+            "scheduler_sh_save",
+            "scheduler_sh_read",
+            "scheduler_sh_del",
+            "/user/scheduler_sh.htm",
         ]:
             self.assertIn(token, self.html, f"Missing expected script upload/viewer feature: {token}")
+
+        # Asuswrt-Merlin httpd check_xss_blacklist() strips action_script/URLs containing "script"
+        for action_name in re.findall(r'submitViaMerlinApi\("([^"]+)"', self.html):
+            self.assertNotIn("script", action_name.lower(), f"action_script '{action_name}' triggers Merlin XSS blacklist")
+        for endpoint in re.findall(r'/user/scheduler_[a-zA-Z0-9_]+\.htm', self.html):
+            self.assertNotIn("script", endpoint.lower(), f"Endpoint '{endpoint}' triggers Merlin XSS blacklist")
 
 
 def run_suite(selected_tier=0, verbose=False):

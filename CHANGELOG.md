@@ -2,6 +2,15 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.1.1] - 2026-12-08
+
+### Fixed
+- **Timeout in Script Viewer & `.sh` Upload Validation (`check_xss_blacklist`)**: Asuswrt-Merlin `httpd` silently strips `action_script` values containing the substring `"script"` via `check_xss_blacklist()`. Renamed all script RPC actions to `scheduler_sh_check`, `scheduler_sh_save`, `scheduler_sh_read`, and `scheduler_sh_del`, and moved the response endpoint from `/user/scheduler_script.htm` to `/user/scheduler_sh.htm` so `service-event` triggers reliably on the router.
+- **Large Script JSON Streaming**: `write_script_result_json()` now streams escaped script content directly to the temp file instead of buffering it in a shell variable, avoiding BusyBox shell size limits.
+
+### Changed
+- **Task List Table Header**: Renamed the managed tasks table title from **Добавить задачу / Add Task** to **Список задач / Task List**.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

@@ -666,7 +666,7 @@
                                                     <td colspan="6">
                                                         <div class="sched-thead-add-wrap">
                                                             <div class="sched-thead-add-left">
-                                                                <span class="sched-thead-title" data-i18n="btn_add_task">Добавить задачу</span>
+                                                                <span class="sched-thead-title" data-i18n="sec_task_list">Список задач</span>
                                                                 <input type="button" class="add_btn sched-thead-add-btn" id="btn_open_add_task" value="" onclick="openTaskModal(-1);" title="Добавить задачу" />
                                                             </div>
                                                             <span id="ui_saving_indicator" class="sched-saving-indicator">
@@ -902,6 +902,7 @@ var SCHEDULER_LANG = {
         col_actions: "Правка",
         btn_run_now: "Запуск",
         tasks_empty: "Пользовательские задачи не настроены.",
+        sec_task_list: "Список задач",
         btn_add_task: "Добавить задачу",
         btn_save: "Сохранить",
         btn_cancel: "Отменить",
@@ -1127,6 +1128,7 @@ var SCHEDULER_LANG = {
         col_actions: "Edit",
         btn_run_now: "Run",
         tasks_empty: "No scheduled tasks configured.",
+        sec_task_list: "Task List",
         btn_add_task: "Add Task",
         btn_save: "Save",
         btn_cancel: "Cancel",
@@ -1344,7 +1346,7 @@ var saveQueued = false;
 var togglingRowIndex = -1;
 var authStartTs = Date.now();
 var autologoutMinutes = 0;
-var ADDON_VERSION = "1.1.0";
+var ADDON_VERSION = "1.1.1";
 var statusVersionSynced = false;
 
 var SCRIPT_MAX_BYTES = 16384;
@@ -1365,7 +1367,7 @@ var viewedScriptRaw = "";
 var viewedScriptReqId = "";
 
 var routerStatus = {
-    version: "1.1.0",
+    version: "1.1.1",
     enabled: 1,
     service_status: "running",
     crond_running: true,
@@ -2140,7 +2142,7 @@ function pollScriptResult(reqId, maxAttempts, intervalMs, onMatch, onTimeout) {
     function tick() {
         if (done) return;
         attempts++;
-        xhrGet("/user/scheduler_script.htm", function(err, text) {
+        xhrGet("/user/scheduler_sh.htm", function(err, text) {
             if (done) return;
             if (!err && text) {
                 try {
@@ -2317,8 +2319,8 @@ function checkStagedScriptOnRouter() {
     renderStagedScriptCard();
 
     var keys = buildScriptChunkKeys(reqId, stagedScript.targetName, stagedScript.contentLf, false);
-    submitViaMerlinApi("scheduler_script_check", 0, keys, function() {
-        pollScriptResult(reqId, 25, 250, function(res) {
+    submitViaMerlinApi("scheduler_sh_check", 0, keys, function() {
+        pollScriptResult(reqId, 35, 250, function(res) {
             if (!stagedScript || stagedScript.checkReqId !== reqId) return;
             stagedScript.routerExists = !!res.exists;
             if (res.ok) {
@@ -2496,7 +2498,7 @@ function onModalScriptFileChange() {
 function saveStagedScriptToRouter(scriptState, overwrite, onOk, onErr) {
     var reqId = "sav_" + Date.now() + "_" + (++xhrReqSeq);
     var keys = buildScriptChunkKeys(reqId, scriptState.targetName, scriptState.contentLf, overwrite);
-    submitViaMerlinApi("scheduler_script_save", 0, keys, function() {
+    submitViaMerlinApi("scheduler_sh_save", 0, keys, function() {
         pollScriptResult(reqId, 30, 300, function(res) {
             if (res.ok) {
                 onOk(res);
@@ -2511,7 +2513,7 @@ function saveStagedScriptToRouter(scriptState, overwrite, onOk, onErr) {
 
 function deleteScriptFromRouter(scriptName) {
     var reqId = "del_" + Date.now() + "_" + (++xhrReqSeq);
-    submitViaMerlinApi("scheduler_script_delete", 0, {
+    submitViaMerlinApi("scheduler_sh_del", 0, {
         scheduler_scr_req_id: reqId,
         scheduler_scr_name: scriptName
     }, function() {
@@ -2549,11 +2551,11 @@ function openScriptViewModal(scriptName) {
     if (bg) bg.style.display = "block";
     if (box) box.style.display = "block";
 
-    submitViaMerlinApi("scheduler_script_read", 0, {
+    submitViaMerlinApi("scheduler_sh_read", 0, {
         scheduler_scr_req_id: reqId,
         scheduler_scr_name: scriptName
     }, function() {
-        pollScriptResult(reqId, 25, 250, function(res) {
+        pollScriptResult(reqId, 35, 250, function(res) {
             if (viewedScriptReqId !== reqId) return;
             if (!res.ok) {
                 if (pillEl) {
@@ -3570,7 +3572,7 @@ function checkAddonUpdate() {
     var statusTxt = document.getElementById("ui_update_status_text");
     var badge = document.getElementById("ui_update_badge");
     var btnUp = document.getElementById("btn_do_update");
-    var current = routerStatus.version || "1.1.0";
+    var current = routerStatus.version || "1.1.1";
     if (statusTxt) {
         statusTxt.style.color = "#CCCCCC";
         statusTxt.textContent = t("update_checking");
@@ -3654,7 +3656,7 @@ function exportBackupJson() {
     var en1 = document.getElementById("sched_enable_1");
     var backupPayload = {
         addon: "asuswrt-merlin-scheduler",
-        version: routerStatus.version || "1.1.0",
+        version: routerStatus.version || "1.1.1",
         exported_at: new Date().toISOString(),
         settings: {
             enabled: (en1 && en1.checked) ? 1 : 0

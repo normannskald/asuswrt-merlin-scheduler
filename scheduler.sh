@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.1.0"
+VERSION="1.1.1"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 
@@ -35,7 +35,7 @@ CS_FILE="$WWW_USER_DIR/scheduler_cs.htm"
 RUN_FILE="$WWW_USER_DIR/scheduler_run.htm"
 SYSLOG_FILE="$WWW_USER_DIR/scheduler_syslog.htm"
 UPDATE_FILE="$WWW_USER_DIR/scheduler_update.htm"
-SCRIPT_FILE="$WWW_USER_DIR/scheduler_script.htm"
+SCRIPT_FILE="$WWW_USER_DIR/scheduler_sh.htm"
 
 SCRIPT_MAX_BYTES="${SCHED_SCRIPT_MAX_BYTES:-16384}"
 SCRIPT_READ_MAX_BYTES="${SCHED_SCRIPT_READ_MAX_BYTES:-32768}"
@@ -1065,28 +1065,27 @@ write_script_result_json() {
     local err_msg="${12:-}"
 
     mkdir -p "$WWW_USER_DIR"
-    local content_esc=""
-    if [ -n "$content_file" ] && [ -f "$content_file" ] && [ -s "$content_file" ]; then
-        content_esc=$(json_escape_str < "$content_file")
-    fi
-
     local tmp_scr="/tmp/scheduler_script.tmp.$$"
-    cat << EOF > "$tmp_scr"
-{
-  "req_id": "$(json_escape_arg "$req_id")",
-  "action": "$(json_escape_arg "$action")",
-  "ok": $ok,
-  "code": "$(json_escape_arg "$code")",
-  "name": "$(json_escape_arg "$name")",
-  "path": "$(json_escape_arg "$path")",
-  "size": ${size:-0},
-  "exists": $exists,
-  "executable": $executable,
-  "truncated": $truncated,
-  "content": "$content_esc",
-  "error": "$(json_escape_arg "$err_msg")"
-}
-EOF
+    {
+        printf '{\n'
+        printf '  "req_id": "%s",\n' "$(json_escape_arg "$req_id")"
+        printf '  "action": "%s",\n' "$(json_escape_arg "$action")"
+        printf '  "ok": %s,\n' "$ok"
+        printf '  "code": "%s",\n' "$(json_escape_arg "$code")"
+        printf '  "name": "%s",\n' "$(json_escape_arg "$name")"
+        printf '  "path": "%s",\n' "$(json_escape_arg "$path")"
+        printf '  "size": %s,\n' "${size:-0}"
+        printf '  "exists": %s,\n' "$exists"
+        printf '  "executable": %s,\n' "$executable"
+        printf '  "truncated": %s,\n' "$truncated"
+        printf '  "content": "'
+        if [ -n "$content_file" ] && [ -f "$content_file" ] && [ -s "$content_file" ]; then
+            json_escape_str < "$content_file"
+        fi
+        printf '",\n'
+        printf '  "error": "%s"\n' "$(json_escape_arg "$err_msg")"
+        printf '}\n'
+    } > "$tmp_scr"
     mv -f "$tmp_scr" "$SCRIPT_FILE"
     chmod 644 "$SCRIPT_FILE" 2>/dev/null || true
 }
@@ -1374,7 +1373,8 @@ mount_ui() {
     load_config
     mkdir -p "$WWW_USER_DIR"
 
-    # 1. Purge any stale Scheduler slots matching unique marker
+    # 1. Purge any stale Scheduler slots matching unique marker and legacy script temp endpoint
+    rm -f "$WWW_USER_DIR/scheduler_script.htm" 2>/dev/null || true
     for page in "$WWW_USER_DIR"/user*.asp; do
         [ -f "$page" ] || continue
         if grep -q "AS_SCHEDULER_UI_PAGE" "$page" 2>/dev/null; then
@@ -1470,7 +1470,7 @@ unmount_ui() {
         fi
     done
 
-    rm -f "$STATUS_FILE" "$CS_FILE" "$RUN_FILE" "$SYSLOG_FILE" "$UPDATE_FILE" "$SCRIPT_FILE"
+    rm -f "$STATUS_FILE" "$CS_FILE" "$RUN_FILE" "$SYSLOG_FILE" "$UPDATE_FILE" "$SCRIPT_FILE" "$WWW_USER_DIR/scheduler_script.htm"
     log "Web UI unmounted cleanly."
 }
 
@@ -1672,22 +1672,22 @@ cmd_status() {
 handle_service_event() {
     local evt="${2:-${1:-}}"
     case "$evt" in
-        *script_check*)
+        *sh_check*|*script_check*)
             load_config
             consume_transient_settings
             cmd_script_check
             ;;
-        *script_save*)
+        *sh_save*|*script_save*)
             load_config
             consume_transient_settings
             cmd_script_save
             ;;
-        *script_read*)
+        *sh_read*|*script_read*)
             load_config
             consume_transient_settings
             cmd_script_read
             ;;
-        *script_delete*)
+        *sh_del*|*script_delete*)
             load_config
             consume_transient_settings
             cmd_script_delete

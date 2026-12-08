@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 
 #### Способ 1: Загрузить `.sh` прямо из веб-интерфейса (без SSH)
 
-1. Откройте **Администрирование → Планировщик** и нажмите **«+»** в заголовке таблицы **Добавить задачу**.
+1. Откройте **Администрирование → Планировщик** и нажмите **«+»** в заголовке таблицы **Список задач**.
 2. Нажмите **Выбрать .sh файл...** и укажите локальный скрипт с компьютера (до 16 КБ).
 3. Сразу после выбора файла Планировщик проверит расширение `.sh`, размер, текстовую кодировку UTF-8, предупредит о `CRLF` или `#!/bin/bash` и выполнит проверку синтаксиса `sh -n` в оперативной памяти роутера (`/tmp`) — без записи на флеш-память JFFS.
 4. При необходимости раскройте **Показать код** для предпросмотра с нумерацией строк или скорректируйте имя файла в `/jffs/scripts/` (зарезервированные системные хуки вроде `services-start` и `firewall-start` защищены от перезаписи, а при совпадении с существующим файлом появится предупреждение).
@@ -89,7 +89,7 @@ chmod 755 /jffs/scripts/my-task.sh
 
 3. Добавьте задачу в веб-интерфейсе:
    - Откройте **Администрирование → Планировщик** (если страница уже была открыта до создания файла, обновите её или нажмите **Обновить**, чтобы пересканировать `/jffs/scripts/`).
-   - Нажмите кнопку **«+»** в заголовке таблицы **Добавить задачу**.
+   - Нажмите кнопку **«+»** в заголовке таблицы **Список задач**.
    - Укажите **Название задачи** и настройте расписание в **Визуальном конструкторе** или в режиме **Ручной ввод Cron**.
    - В выпадающем списке **Скрипты `/jffs/scripts/`** выберите `my-task.sh` — полный путь `/jffs/scripts/my-task.sh` подставится в поле **Команда / путь к скрипту** автоматически (при необходимости можно дописать аргументы или ввести любую однострочную shell-команду вручную).
    - Нажмите **Сохранить** — задача сразу добавится в активное расписание `cru`.
@@ -176,7 +176,7 @@ Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in 
 
 #### Option 1: Upload a `.sh` File Directly from the Web UI (No SSH)
 
-1. Open **Administration → Scheduler** and click the **+** icon next to **Add Task**.
+1. Open **Administration → Scheduler** and click the **+** icon next to **Task List**.
 2. Click **Choose .sh file...** and select a local `.sh` script (up to 16 KB).
 3. Immediately after selection, Scheduler validates the `.sh` extension, size, non-binary UTF-8 content, warns about `CRLF` or `#!/bin/bash`, and runs `sh -n` syntax checking in router RAM (`/tmp`) — without touching JFFS flash storage.
 4. Optionally expand **Show code** for a line-numbered preview or adjust the target filename under `/jffs/scripts/` (reserved firmware hooks are blocked, and existing files trigger a conflict warning).
@@ -206,7 +206,7 @@ Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in 
 
 3. **Create a task in the Web UI**:
    - Open **Administration → Scheduler** (refresh the page or click **Refresh** if you created the file while the page was already open).
-   - Click the **+** icon next to **Add Task**.
+   - Click the **+** icon next to **Task List**.
    - Enter a **Task Name**, configure the schedule in **Visual Builder** or **Raw Cron**, and pick `my-task.sh` from the **`/jffs/scripts/` List** dropdown (or enter any custom path/arguments manually).
    - Click **Save** — the task is registered in `cru` immediately.
 
