@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.0.2"
+VERSION="1.1.0"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 
@@ -35,6 +35,10 @@ CS_FILE="$WWW_USER_DIR/scheduler_cs.htm"
 RUN_FILE="$WWW_USER_DIR/scheduler_run.htm"
 SYSLOG_FILE="$WWW_USER_DIR/scheduler_syslog.htm"
 UPDATE_FILE="$WWW_USER_DIR/scheduler_update.htm"
+SCRIPT_FILE="$WWW_USER_DIR/scheduler_script.htm"
+
+SCRIPT_MAX_BYTES="${SCHED_SCRIPT_MAX_BYTES:-16384}"
+SCRIPT_READ_MAX_BYTES="${SCHED_SCRIPT_READ_MAX_BYTES:-32768}"
 
 SERVICES_START="$JFFS_SCRIPTS_DIR/services-start"
 SERVICE_EVENT="$JFFS_SCRIPTS_DIR/service-event"
@@ -485,6 +489,60 @@ list_external_cron_json() {
     END { printf "]" }'
 }
 
+# --- Script Name & Reserved Firmware Hook Validation ---
+is_reserved_jffs_script() {
+    local name="${1:-}"
+    [ -z "$name" ] && return 0
+    local stem="${name%.sh}"
+    case "$name" in
+        .*|*.bak|*.tmp) return 0 ;;
+    esac
+    case "$name" in
+        init-start|services-start|services-stop|wan-start|wan-event|firewall-start|nat-start|\
+        dnsmasq.postconf|post-mount|pre-mount|unmount|service-event|service-event-end|\
+        ddns-start|openvpn-event|wgclient-start|wgclient-stop|wgserver-start|wgserver-stop|\
+        smb.postconf|smb.conf.add|update-notification|ledsoff|ledson|cru-script)
+            return 0
+            ;;
+    esac
+    case "$stem" in
+        init-start|services-start|services-stop|wan-start|wan-event|firewall-start|nat-start|\
+        dnsmasq.postconf|post-mount|pre-mount|unmount|service-event|service-event-end|\
+        ddns-start|openvpn-event|wgclient-start|wgclient-stop|wgserver-start|wgserver-stop|\
+        smb.postconf|smb.conf.add|update-notification|ledsoff|ledson|cru-script)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+# Returns: 0 = valid, 1 = invalid format/traversal, 2 = reserved firmware hook
+validate_script_name() {
+    local name="${1:-}"
+    local require_sh="${2:-1}"
+    [ -z "$name" ] && return 1
+    [ "${#name}" -gt 64 ] && return 1
+    case "$name" in
+        */*|*\\*|*..*) return 1 ;;
+    esac
+    if is_reserved_jffs_script "$name"; then
+        return 2
+    fi
+    if ! printf '%s\n' "$name" | awk -v req_sh="$require_sh" '
+        { s = $0 }
+        END {
+            if (NR != 1) exit 1
+            if (req_sh == "1") {
+                exit (s ~ /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.sh$/ ? 0 : 1)
+            } else {
+                exit (s ~ /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/ ? 0 : 1)
+            }
+        }'; then
+        return 1
+    fi
+    return 0
+}
+
 # --- Auto-Discovery of Custom Scripts in /jffs/scripts/ ---
 discover_jffs_scripts_json() {
     if [ ! -d "$JFFS_SCRIPTS_DIR" ]; then
@@ -497,15 +555,9 @@ discover_jffs_scripts_json() {
     for f in "$JFFS_SCRIPTS_DIR"/*; do
         [ -f "$f" ] || continue
         local base=$(basename "$f")
-        case "$base" in
-            .*|*.bak|*.tmp) continue ;;
-            init-start|services-start|services-stop|wan-start|wan-event|firewall-start|nat-start|\
-            dnsmasq.postconf|post-mount|pre-mount|unmount|service-event|service-event-end|\
-            ddns-start|openvpn-event|wgclient-start|wgclient-stop|wgserver-start|wgserver-stop|\
-            smb.postconf|smb.conf.add|update-notification|ledsoff|ledson|cru-script)
-                continue
-                ;;
-        esac
+        if is_reserved_jffs_script "$base"; then
+            continue
+        fi
         local is_exec="false"
         [ -x "$f" ] && is_exec="true"
         local esc_name=$(json_escape_arg "$base")
@@ -699,6 +751,11 @@ EOF
 RUN_CMD_B64=""
 RUN_REQ_ID=""
 SAVE_TOK=""
+SCR_REQ_ID=""
+SCR_NAME=""
+SCR_CNT="0"
+SCR_OVERWRITE="0"
+SCR_CHUNKS_DIR=""
 
 decode_b64() {
     local b64_data=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9+/=')
@@ -710,6 +767,23 @@ decode_b64() {
     else
         return 1
     fi
+}
+
+decode_b64_stdin() {
+    if has_cmd base64; then
+        tr -cd 'A-Za-z0-9+/=' | base64 -d 2>/dev/null
+    elif has_cmd openssl; then
+        tr -cd 'A-Za-z0-9+/=' | openssl base64 -d -A 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+cleanup_script_chunks() {
+    if [ -n "${SCR_CHUNKS_DIR:-}" ] && [ -d "$SCR_CHUNKS_DIR" ]; then
+        rm -rf "$SCR_CHUNKS_DIR"
+    fi
+    SCR_CHUNKS_DIR=""
 }
 
 parse_transient_settings() {
@@ -755,6 +829,36 @@ parse_transient_settings() {
                 if [ -n "$SAVE_TOK" ]; then
                     printf '%s\n' "$SAVE_TOK" > "$SAVE_TOK_FILE" 2>/dev/null || true
                 fi
+                ;;
+            scheduler_scr_req_id)
+                SCR_REQ_ID=$(printf '%s' "$val" | tr -cd 'a-zA-Z0-9_-')
+                ;;
+            scheduler_scr_name)
+                SCR_NAME=$(printf '%s' "$val" | tr -d '\r\n')
+                ;;
+            scheduler_scr_cnt)
+                SCR_CNT=$(printf '%s' "$val" | tr -cd '0-9')
+                [ -z "$SCR_CNT" ] && SCR_CNT="0"
+                ;;
+            scheduler_scr_overwrite)
+                SCR_OVERWRITE=$(printf '%s' "$val" | tr -cd '01')
+                [ -z "$SCR_OVERWRITE" ] && SCR_OVERWRITE="0"
+                ;;
+            scheduler_scr_c[0-9]*)
+                local cidx="${key#scheduler_scr_c}"
+                case "$cidx" in
+                    ""|*[!0-9]*) ;;
+                    *)
+                        if [ "$cidx" -le 32 ] 2>/dev/null; then
+                            if [ -z "$SCR_CHUNKS_DIR" ]; then
+                                SCR_CHUNKS_DIR="/tmp/scheduler_scr_chunks_$$"
+                                rm -rf "$SCR_CHUNKS_DIR"
+                                mkdir -p "$SCR_CHUNKS_DIR"
+                            fi
+                            printf '%s' "$val" | tr -cd 'A-Za-z0-9+/=' > "$SCR_CHUNKS_DIR/$cidx"
+                        fi
+                        ;;
+                esac
                 ;;
         esac
     done < "$trans_file"
@@ -940,6 +1044,331 @@ EOF
     return 0
 }
 
+# --- Custom Script Upload Check, Save, Read & Delete ---
+# Globals populated by prepare_staged_script_tmp for caller response building
+STAGED_ERR_CODE=""
+STAGED_ERR_MSG=""
+STAGED_SIZE=0
+
+write_script_result_json() {
+    local req_id="${1:-}"
+    local action="${2:-}"
+    local ok="${3:-false}"
+    local code="${4:-}"
+    local name="${5:-}"
+    local path="${6:-}"
+    local size="${7:-0}"
+    local exists="${8:-false}"
+    local executable="${9:-false}"
+    local truncated="${10:-false}"
+    local content_file="${11:-}"
+    local err_msg="${12:-}"
+
+    mkdir -p "$WWW_USER_DIR"
+    local content_esc=""
+    if [ -n "$content_file" ] && [ -f "$content_file" ] && [ -s "$content_file" ]; then
+        content_esc=$(json_escape_str < "$content_file")
+    fi
+
+    local tmp_scr="/tmp/scheduler_script.tmp.$$"
+    cat << EOF > "$tmp_scr"
+{
+  "req_id": "$(json_escape_arg "$req_id")",
+  "action": "$(json_escape_arg "$action")",
+  "ok": $ok,
+  "code": "$(json_escape_arg "$code")",
+  "name": "$(json_escape_arg "$name")",
+  "path": "$(json_escape_arg "$path")",
+  "size": ${size:-0},
+  "exists": $exists,
+  "executable": $executable,
+  "truncated": $truncated,
+  "content": "$content_esc",
+  "error": "$(json_escape_arg "$err_msg")"
+}
+EOF
+    mv -f "$tmp_scr" "$SCRIPT_FILE"
+    chmod 644 "$SCRIPT_FILE" 2>/dev/null || true
+}
+
+prepare_staged_script_tmp() {
+    local out_lf="$1"
+    STAGED_ERR_CODE=""
+    STAGED_ERR_MSG=""
+    STAGED_SIZE=0
+
+    validate_script_name "$SCR_NAME" 1
+    local vrc=$?
+    if [ "$vrc" -eq 2 ]; then
+        STAGED_ERR_CODE="reserved"
+        STAGED_ERR_MSG="Reserved Asuswrt-Merlin hook script name is not allowed."
+        return 1
+    elif [ "$vrc" -ne 0 ]; then
+        STAGED_ERR_CODE="invalid_name"
+        STAGED_ERR_MSG="Invalid script filename (must be a safe *.sh filename)."
+        return 1
+    fi
+
+    local cnt="${SCR_CNT:-0}"
+    case "$cnt" in
+        ""|*[!0-9]*) cnt=0 ;;
+    esac
+    if [ "$cnt" -lt 1 ] || [ "$cnt" -gt 24 ] || [ -z "$SCR_CHUNKS_DIR" ] || [ ! -d "$SCR_CHUNKS_DIR" ]; then
+        STAGED_ERR_CODE="invalid_payload"
+        STAGED_ERR_MSG="Missing or invalid script chunk metadata."
+        return 1
+    fi
+
+    local tmp_b64="/tmp/scheduler_scr_b64_$$.tmp"
+    local tmp_raw="/tmp/scheduler_scr_raw_$$.tmp"
+    local tmp_err="/tmp/scheduler_scr_err_$$.tmp"
+    : > "$tmp_b64"
+
+    local i=0
+    while [ "$i" -lt "$cnt" ]; do
+        if [ ! -f "$SCR_CHUNKS_DIR/$i" ]; then
+            rm -f "$tmp_b64" "$tmp_raw" "$tmp_err"
+            STAGED_ERR_CODE="invalid_payload"
+            STAGED_ERR_MSG="Missing script chunk $i."
+            return 1
+        fi
+        cat "$SCR_CHUNKS_DIR/$i" >> "$tmp_b64"
+        i=$((i + 1))
+    done
+
+    if ! decode_b64_stdin < "$tmp_b64" > "$tmp_raw"; then
+        rm -f "$tmp_b64" "$tmp_raw" "$tmp_err"
+        STAGED_ERR_CODE="decode_error"
+        STAGED_ERR_MSG="Failed to decode Base64 script payload."
+        return 1
+    fi
+    rm -f "$tmp_b64"
+
+    local raw_bytes=$(wc -c < "$tmp_raw" 2>/dev/null | tr -cd '0-9')
+    [ -z "$raw_bytes" ] && raw_bytes=0
+    if [ "$raw_bytes" -eq 0 ]; then
+        rm -f "$tmp_raw" "$tmp_err"
+        STAGED_ERR_CODE="empty"
+        STAGED_ERR_MSG="Script file is empty."
+        return 1
+    fi
+    if [ "$raw_bytes" -gt "$SCRIPT_MAX_BYTES" ]; then
+        rm -f "$tmp_raw" "$tmp_err"
+        STAGED_ERR_CODE="too_large"
+        STAGED_ERR_MSG="Script exceeds maximum allowed size (${SCRIPT_MAX_BYTES} bytes)."
+        return 1
+    fi
+
+    local nonnul_bytes=$(tr -d '\000' < "$tmp_raw" 2>/dev/null | wc -c | tr -cd '0-9')
+    [ -z "$nonnul_bytes" ] && nonnul_bytes=0
+    if [ "$nonnul_bytes" -ne "$raw_bytes" ]; then
+        rm -f "$tmp_raw" "$tmp_err"
+        STAGED_ERR_CODE="binary"
+        STAGED_ERR_MSG="Binary file detected (NUL bytes are not allowed in shell scripts)."
+        return 1
+    fi
+
+    tr -d '\r' < "$tmp_raw" > "$out_lf"
+    rm -f "$tmp_raw"
+
+    local lf_bytes=$(wc -c < "$out_lf" 2>/dev/null | tr -cd '0-9')
+    [ -z "$lf_bytes" ] && lf_bytes=0
+    if [ "$lf_bytes" -eq 0 ]; then
+        rm -f "$out_lf" "$tmp_err"
+        STAGED_ERR_CODE="empty"
+        STAGED_ERR_MSG="Script file is empty."
+        return 1
+    fi
+    STAGED_SIZE="$lf_bytes"
+
+    if ! sh -n "$out_lf" >"$tmp_err" 2>&1; then
+        local err_msg=""
+        if [ -s "$tmp_err" ]; then
+            err_msg=$(awk -v tp="$out_lf" -v nm="$SCR_NAME" '
+            {
+                line = $0
+                while ((idx = index(line, tp)) > 0) {
+                    line = substr(line, 1, idx - 1) nm substr(line, idx + length(tp))
+                }
+                if (NR > 1) printf "\n"
+                printf "%s", line
+            }' "$tmp_err")
+        fi
+        [ -z "$err_msg" ] && err_msg="Shell syntax check (sh -n) failed."
+        rm -f "$out_lf" "$tmp_err"
+        STAGED_ERR_CODE="syntax"
+        STAGED_ERR_MSG="$err_msg"
+        return 1
+    fi
+
+    rm -f "$tmp_err"
+    return 0
+}
+
+cmd_script_check() {
+    local req_id="${SCR_REQ_ID:-cli}"
+    local tmp_lf="/tmp/scheduler_scr_chk_$$.sh"
+    local exists="false"
+    local target=""
+
+    if ! prepare_staged_script_tmp "$tmp_lf"; then
+        rm -f "$tmp_lf"
+        cleanup_script_chunks
+        if [ -n "$SCR_NAME" ] && validate_script_name "$SCR_NAME" 1 >/dev/null 2>&1; then
+            [ -e "$JFFS_SCRIPTS_DIR/$SCR_NAME" ] && exists="true"
+        fi
+        write_script_result_json "$req_id" "check" "false" "$STAGED_ERR_CODE" "$SCR_NAME" "" "$STAGED_SIZE" "$exists" "false" "false" "" "$STAGED_ERR_MSG"
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    rm -f "$tmp_lf"
+    cleanup_script_chunks
+    target="$JFFS_SCRIPTS_DIR/$SCR_NAME"
+    [ -e "$target" ] && exists="true"
+
+    write_script_result_json "$req_id" "check" "true" "ok" "$SCR_NAME" "$target" "$STAGED_SIZE" "$exists" "false" "false" "" ""
+    cat "$SCRIPT_FILE"
+    return 0
+}
+
+cmd_script_save() {
+    local req_id="${SCR_REQ_ID:-cli}"
+    local tmp_lf="/tmp/scheduler_scr_save_$$.sh"
+    local exists="false"
+    local target=""
+
+    if ! prepare_staged_script_tmp "$tmp_lf"; then
+        rm -f "$tmp_lf"
+        cleanup_script_chunks
+        if [ -n "$SCR_NAME" ] && validate_script_name "$SCR_NAME" 1 >/dev/null 2>&1; then
+            [ -e "$JFFS_SCRIPTS_DIR/$SCR_NAME" ] && exists="true"
+        fi
+        write_script_result_json "$req_id" "save" "false" "$STAGED_ERR_CODE" "$SCR_NAME" "" "$STAGED_SIZE" "$exists" "false" "false" "" "$STAGED_ERR_MSG"
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    target="$JFFS_SCRIPTS_DIR/$SCR_NAME"
+    if [ -e "$target" ]; then
+        exists="true"
+        if [ "${SCR_OVERWRITE:-0}" != "1" ]; then
+            rm -f "$tmp_lf"
+            cleanup_script_chunks
+            write_script_result_json "$req_id" "save" "false" "exists" "$SCR_NAME" "$target" "$STAGED_SIZE" "true" "false" "false" "" "Script file already exists in /jffs/scripts/."
+            cat "$SCRIPT_FILE"
+            return 0
+        fi
+    fi
+
+    mkdir -p "$JFFS_SCRIPTS_DIR"
+    local jffs_tmp="$JFFS_SCRIPTS_DIR/.${SCR_NAME}.tmp.$$"
+    if ! cp -f "$tmp_lf" "$jffs_tmp" 2>/dev/null; then
+        rm -f "$tmp_lf" "$jffs_tmp"
+        cleanup_script_chunks
+        write_script_result_json "$req_id" "save" "false" "write_error" "$SCR_NAME" "$target" "$STAGED_SIZE" "$exists" "false" "false" "" "Failed to write script to /jffs/scripts/."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+    chmod 755 "$jffs_tmp" 2>/dev/null || true
+    if ! mv -f "$jffs_tmp" "$target" 2>/dev/null; then
+        rm -f "$tmp_lf" "$jffs_tmp"
+        cleanup_script_chunks
+        write_script_result_json "$req_id" "save" "false" "write_error" "$SCR_NAME" "$target" "$STAGED_SIZE" "$exists" "false" "false" "" "Failed to finalize script file in /jffs/scripts/."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    rm -f "$tmp_lf"
+    cleanup_script_chunks
+    log "Saved custom script to $target (${STAGED_SIZE} bytes, mode 755)."
+    update_status
+    write_script_result_json "$req_id" "save" "true" "ok" "$SCR_NAME" "$target" "$STAGED_SIZE" "true" "true" "false" "" ""
+    cat "$SCRIPT_FILE"
+    return 0
+}
+
+cmd_script_read() {
+    local arg_name="${1:-}"
+    [ -n "$arg_name" ] && SCR_NAME="$arg_name"
+    local req_id="${SCR_REQ_ID:-cli}"
+
+    validate_script_name "$SCR_NAME" 0
+    local vrc=$?
+    if [ "$vrc" -eq 2 ]; then
+        write_script_result_json "$req_id" "read" "false" "reserved" "$SCR_NAME" "" "0" "false" "false" "false" "" "Access to reserved firmware hook scripts is restricted."
+        cat "$SCRIPT_FILE"
+        return 0
+    elif [ "$vrc" -ne 0 ]; then
+        write_script_result_json "$req_id" "read" "false" "invalid_name" "$SCR_NAME" "" "0" "false" "false" "false" "" "Invalid script filename."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    local target="$JFFS_SCRIPTS_DIR/$SCR_NAME"
+    if [ ! -f "$target" ] || [ -L "$target" ]; then
+        write_script_result_json "$req_id" "read" "false" "not_found" "$SCR_NAME" "$target" "0" "false" "false" "false" "" "Script file not found in /jffs/scripts/."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    local size=$(wc -c < "$target" 2>/dev/null | tr -cd '0-9')
+    [ -z "$size" ] && size=0
+    local is_exec="false"
+    [ -x "$target" ] && is_exec="true"
+    local truncated="false"
+    local tmp_read="/tmp/scheduler_scr_read_$$.tmp"
+
+    if [ "$size" -gt "$SCRIPT_READ_MAX_BYTES" ]; then
+        truncated="true"
+        head -c "$SCRIPT_READ_MAX_BYTES" "$target" > "$tmp_read" 2>/dev/null || : > "$tmp_read"
+    else
+        cp -f "$target" "$tmp_read" 2>/dev/null || : > "$tmp_read"
+    fi
+
+    write_script_result_json "$req_id" "read" "true" "ok" "$SCR_NAME" "$target" "$size" "true" "$is_exec" "$truncated" "$tmp_read" ""
+    rm -f "$tmp_read"
+    cat "$SCRIPT_FILE"
+    return 0
+}
+
+cmd_script_delete() {
+    local arg_name="${1:-}"
+    [ -n "$arg_name" ] && SCR_NAME="$arg_name"
+    local req_id="${SCR_REQ_ID:-cli}"
+
+    validate_script_name "$SCR_NAME" 0
+    local vrc=$?
+    if [ "$vrc" -eq 2 ]; then
+        write_script_result_json "$req_id" "delete" "false" "reserved" "$SCR_NAME" "" "0" "true" "false" "false" "" "Deleting reserved firmware hook scripts is forbidden."
+        cat "$SCRIPT_FILE"
+        return 0
+    elif [ "$vrc" -ne 0 ]; then
+        write_script_result_json "$req_id" "delete" "false" "invalid_name" "$SCR_NAME" "" "0" "false" "false" "false" "" "Invalid script filename."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    local target="$JFFS_SCRIPTS_DIR/$SCR_NAME"
+    if [ ! -f "$target" ] || [ -L "$target" ]; then
+        write_script_result_json "$req_id" "delete" "false" "not_found" "$SCR_NAME" "$target" "0" "false" "false" "false" "" "Script file not found in /jffs/scripts/."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    if ! rm -f "$target" 2>/dev/null; then
+        write_script_result_json "$req_id" "delete" "false" "delete_error" "$SCR_NAME" "$target" "0" "true" "false" "false" "" "Failed to delete script file."
+        cat "$SCRIPT_FILE"
+        return 0
+    fi
+
+    log "Deleted unused custom script $target."
+    update_status
+    write_script_result_json "$req_id" "delete" "true" "ok" "$SCR_NAME" "$target" "0" "false" "false" "false" "" ""
+    cat "$SCRIPT_FILE"
+    return 0
+}
+
 # --- Dynamic Slot Allocation & MenuTree Patching ---
 mount_ui() {
     load_config
@@ -1041,7 +1470,7 @@ unmount_ui() {
         fi
     done
 
-    rm -f "$STATUS_FILE" "$CS_FILE" "$RUN_FILE" "$SYSLOG_FILE" "$UPDATE_FILE"
+    rm -f "$STATUS_FILE" "$CS_FILE" "$RUN_FILE" "$SYSLOG_FILE" "$UPDATE_FILE" "$SCRIPT_FILE"
     log "Web UI unmounted cleanly."
 }
 
@@ -1243,6 +1672,26 @@ cmd_status() {
 handle_service_event() {
     local evt="${2:-${1:-}}"
     case "$evt" in
+        *script_check*)
+            load_config
+            consume_transient_settings
+            cmd_script_check
+            ;;
+        *script_save*)
+            load_config
+            consume_transient_settings
+            cmd_script_save
+            ;;
+        *script_read*)
+            load_config
+            consume_transient_settings
+            cmd_script_read
+            ;;
+        *script_delete*)
+            load_config
+            consume_transient_settings
+            cmd_script_delete
+            ;;
         *check_update*)
             mkdir -p "$WWW_USER_DIR"
             rm -f "$UPDATE_FILE"
@@ -1315,6 +1764,28 @@ case "$COMMAND" in
         shift
         load_config
         cmd_run_now "${1:-}"
+        ;;
+    script_check)
+        load_config
+        consume_transient_settings
+        cmd_script_check
+        ;;
+    script_save)
+        load_config
+        consume_transient_settings
+        cmd_script_save
+        ;;
+    script_read)
+        shift
+        load_config
+        consume_transient_settings
+        cmd_script_read "${1:-}"
+        ;;
+    script_delete)
+        shift
+        load_config
+        consume_transient_settings
+        cmd_script_delete "${1:-}"
         ;;
     check_update)
         cmd_check_update

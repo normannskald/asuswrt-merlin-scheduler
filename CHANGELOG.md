@@ -2,6 +2,14 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.1.0] - 2026-12-08
+
+### Added
+- **`.sh` Script Upload & Live Validation in Task Modal**: Upload local `.sh` files (up to 16 KB) directly when adding or editing a task, with instant browser checks (`.sh` extension, size limit, non-binary UTF-8, warnings for `CRLF → LF`, `#!/bin/bash` on BusyBox `ash`, and missing shebang) plus immediate router-side `sh -n` syntax validation in `/tmp` RAM with zero JFFS flash writes until Save.
+- **Deferred Atomic Save & Overwrite Protection**: Uploaded scripts are written atomically to `/jffs/scripts/` (via chunked Base64 over `amng_custom`, auto `CRLF → LF`, and `chmod 755`) only when clicking **Save**, with editable target filenames, protection against overwriting reserved Asuswrt-Merlin firmware hooks, overwrite confirmation on filename conflicts, and a collapsible line-numbered code preview.
+- **Per-Task Script Viewer Modal**: Tasks referencing scripts in `/jffs/scripts/` display a **Code / Код** button opening a read-only viewer modal with line numbers, executable (`chmod +x`) status, file size, and clipboard copy.
+- **Unused Script Cleanup Prompt**: Deleting a task whose `/jffs/scripts/` script is no longer referenced by any other managed or external cron job prompts whether to delete the script file from the router as well.
+
 ## [1.0.2] - 2026-12-08
 
 ### Fixed

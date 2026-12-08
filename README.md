@@ -24,6 +24,7 @@
 - **Гибкое управление своими задачами**: создавайте, редактируйте, меняйте порядок перетаскиванием, мгновенно включайте/отключайте и удаляйте задания; управляйте всем планировщиком одним переключателем без лишней кнопки «Применить».
 - **Визуальный конструктор и ручной режим Cron**: настраивайте расписание в понятном мастере (ежедневно, по дням недели, каждые N дней/часов/минут, ежемесячно) либо в классическом 5-польном формате Cron с живой расшифровкой и прогнозом 3 ближайших запусков.
 - **Пресеты команд и поиск ваших скриптов**: подставляйте готовые команды для частых действий (`reboot`, перезапуск WAN, `dnsmasq`, Wi-Fi, WireGuard, OpenVPN, очистка кэша памяти) или выбирайте собственные скрипты, автоматически найденные в `/jffs/scripts/`.
+- **Загрузка `.sh`-скриптов и просмотр кода из UI**: загружайте локальные `.sh`-файлы (до 16 КБ) прямо в модалке задачи с мгновенной проверкой синтаксиса `sh -n` в RAM (`/tmp`), сворачиваемым предпросмотром, защитой системных хуков и отложенной записью в `/jffs/scripts/` только после нажатия **Сохранить**; просматривайте содержимое скрипта кнопкой **Код** напротив задачи и удаляйте неиспользуемые файлы при удалении задачи.
 - **Тестовый запуск из браузера**: проверяйте работу любой команды кнопкой запуска прямо из строки задачи с выводом результата, кода возврата и времени выполнения.
 - **Обзор сторонних задач и журнала**: отдельная таблица показывает все остальные задачи `cru`, созданные прошивкой или сторонними аддонами, с расшифровкой их расписания, а встроенный фильтр позволяет быстро просмотреть события `crond` и скриптов из `syslog`.
 - **Резервное копирование и обновления**: сохраняйте и восстанавливайте список задач в JSON-файл, сбрасывайте настройки аддона к исходным и проверяйте обновления на GitHub.
@@ -47,11 +48,21 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 
 ### Как добавить свой скрипт
 
-Аддон автоматически сканирует каталог `/jffs/scripts/` и предлагает найденные пользовательские скрипты в выпадающем списке при создании задачи.
+Аддон автоматически сканирует каталог `/jffs/scripts/` и предлагает найденные пользовательские скрипты в выпадающем списке при создании задачи. Добавить свой скрипт можно двумя способами — прямо через веб-интерфейс или вручную по SSH.
 
-#### 1. Создайте скрипт на роутере (SSH)
+#### Способ 1: Загрузить `.sh` прямо из веб-интерфейса (без SSH)
 
-Подключитесь к роутеру по SSH и создайте файл в `/jffs/scripts/` с произвольным именем (кроме зарезервированных системных хуков вроде `services-start`, `firewall-start`, `service-event` и файлов с расширениями `.bak`/`.tmp`):
+1. Откройте **Администрирование → Планировщик** и нажмите **«+»** в заголовке таблицы **Добавить задачу**.
+2. Нажмите **Выбрать .sh файл...** и укажите локальный скрипт с компьютера (до 16 КБ).
+3. Сразу после выбора файла Планировщик проверит расширение `.sh`, размер, текстовую кодировку UTF-8, предупредит о `CRLF` или `#!/bin/bash` и выполнит проверку синтаксиса `sh -n` в оперативной памяти роутера (`/tmp`) — без записи на флеш-память JFFS.
+4. При необходимости раскройте **Показать код** для предпросмотра с нумерацией строк или скорректируйте имя файла в `/jffs/scripts/` (зарезервированные системные хуки вроде `services-start` и `firewall-start` защищены от перезаписи, а при совпадении с существующим файлом появится предупреждение).
+5. Настройте расписание и нажмите **Сохранить** — только в этот момент скрипт будет записан в `/jffs/scripts/` с окончаниями строк Unix (`LF`) и правами `chmod 755`, а задача добавится в `cru`.
+
+> **Просмотр и уборка**: напротив каждой задачи со скриптом из `/jffs/scripts/` отображается кнопка **Код**, открывающая окно просмотра содержимого с нумерацией строк и копированием в буфер обмена. При удалении задачи, если её скрипт больше нигде не используется, Планировщик предложит удалить и сам файл с роутера.
+
+#### Способ 2: Создать скрипт вручную на роутере (SSH)
+
+1. Подключитесь к роутеру по SSH и создайте файл в `/jffs/scripts/` с произвольным именем (кроме зарезервированных системных хуков вроде `services-start`, `firewall-start`, `service-event` и файлов с расширениями `.bak`/`.tmp`):
 
 ```sh
 cat << 'EOF' > /jffs/scripts/my-task.sh
@@ -65,7 +76,7 @@ EOF
 
 > **Совет по логированию**: используйте `logger -t <имя-файла-без-.sh> "..."` (в примере `my-task`). Планировщик автоматически добавляет имя скрипта в фильтр журнала, поэтому сообщения вашего скрипта будут сразу видны в блоке **Журнал событий crond и скриптов (syslog)** в веб-интерфейсе.
 
-#### 2. Выдайте права на выполнение
+2. Выдайте права на выполнение:
 
 ```sh
 chmod 755 /jffs/scripts/my-task.sh
@@ -76,17 +87,14 @@ chmod 755 /jffs/scripts/my-task.sh
 > sed -i 's/\r$//' /jffs/scripts/my-task.sh
 > ```
 
-#### 3. Добавьте задачу в веб-интерфейсе
+3. Добавьте задачу в веб-интерфейсе:
+   - Откройте **Администрирование → Планировщик** (если страница уже была открыта до создания файла, обновите её или нажмите **Обновить**, чтобы пересканировать `/jffs/scripts/`).
+   - Нажмите кнопку **«+»** в заголовке таблицы **Добавить задачу**.
+   - Укажите **Название задачи** и настройте расписание в **Визуальном конструкторе** или в режиме **Ручной ввод Cron**.
+   - В выпадающем списке **Скрипты `/jffs/scripts/`** выберите `my-task.sh` — полный путь `/jffs/scripts/my-task.sh` подставится в поле **Команда / путь к скрипту** автоматически (при необходимости можно дописать аргументы или ввести любую однострочную shell-команду вручную).
+   - Нажмите **Сохранить** — задача сразу добавится в активное расписание `cru`.
 
-1. Откройте **Администрирование → Планировщик** (если страница уже была открыта до создания файла, обновите её или нажмите **Обновить**, чтобы пересканировать `/jffs/scripts/`).
-2. Нажмите кнопку **«+»** в заголовке таблицы **Добавить задачу**.
-3. Укажите **Название задачи** и настройте расписание в **Визуальном конструкторе** или в режиме **Ручной ввод Cron**.
-4. В выпадающем списке **Скрипты `/jffs/scripts/`** выберите `my-task.sh` — полный путь `/jffs/scripts/my-task.sh` подставится в поле **Команда / путь к скрипту** автоматически (при необходимости можно дописать аргументы или ввести любую однострочную shell-команду вручную).
-5. Нажмите **Сохранить** — задача сразу добавится в активное расписание `cru`.
-
-#### 4. Проверьте выполнение
-
-Нажмите кнопку **Запуск** в строке новой задачи. Под таблицей откроется консоль ручного запуска с выводом скрипта (`stdout`/`stderr`), кодом возврата (`rc=0` при успехе) и временем выполнения (таймаут — 30 секунд).
+4. Проверьте выполнение: нажмите кнопку **Запуск** в строке новой задачи. Под таблицей откроется консоль ручного запуска с выводом скрипта (`stdout`/`stderr`), кодом возврата (`rc=0` при успехе) и временем выполнения (таймаут — 30 секунд).
 
 ---
 
@@ -150,6 +158,7 @@ On Asuswrt-Merlin routers, recurring maintenance tasks — such as scheduled reb
 - **Full Task Management**: Create, edit, drag-and-drop reorder, instantly toggle, or delete tasks individually, or pause all managed tasks with the global Enable/Disable switch — changes save and apply automatically without a separate Apply button.
 - **Visual Schedule Builder & Raw Cron Mode**: Build schedules with a guided configurator (daily, specific weekdays, every N days/hours/minutes, monthly) or edit raw 5-field Cron expressions with live validation, plain-language descriptions, and a preview of the next 3 run times.
 - **Command Presets & Script Auto-Discovery**: Fill common Asuswrt-Merlin actions in one click (`reboot`, WAN/DNS/Wi-Fi/WireGuard/OpenVPN restarts, RAM cache drop) or pick custom scripts automatically discovered in `/jffs/scripts/`.
+- **`.sh` Script Upload & Code Viewer Modal**: Upload local `.sh` files (up to 16 KB) directly inside the task modal with instant browser validation and router-side `sh -n` syntax checking in `/tmp` RAM, collapsible line-numbered preview, firmware hook protection, and deferred writing to `/jffs/scripts/` (`LF` + `chmod 755`) only on **Save**; inspect script contents anytime via the **Code** button on each task row and optionally delete unused scripts when removing a task.
 - **On-Demand Execution Console**: Test any task command directly from the UI and inspect its `stdout`/`stderr` output, exit code, and execution duration.
 - **Read-Only External Cron & Syslog Viewer**: Inspect all third-party and firmware `cru` jobs with human-readable schedule translations, and filter recent `crond` and script messages from `syslog`.
 - **Backup, Restore & Updates**: Export/import task configurations as JSON files, perform a clean reset, and check GitHub for addon updates.
@@ -163,7 +172,19 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 
 ### How to Add Your Own Script
 
-Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in the task editor dropdown (standard firmware hook scripts like `services-start`, `firewall-start`, `service-event`, and `.bak`/`.tmp` files are filtered out).
+Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in the task editor dropdown (standard firmware hook scripts like `services-start`, `firewall-start`, `service-event`, and `.bak`/`.tmp` files are filtered out). You can add a script either directly from the Web UI or manually via SSH.
+
+#### Option 1: Upload a `.sh` File Directly from the Web UI (No SSH)
+
+1. Open **Administration → Scheduler** and click the **+** icon next to **Add Task**.
+2. Click **Choose .sh file...** and select a local `.sh` script (up to 16 KB).
+3. Immediately after selection, Scheduler validates the `.sh` extension, size, non-binary UTF-8 content, warns about `CRLF` or `#!/bin/bash`, and runs `sh -n` syntax checking in router RAM (`/tmp`) — without touching JFFS flash storage.
+4. Optionally expand **Show code** for a line-numbered preview or adjust the target filename under `/jffs/scripts/` (reserved firmware hooks are blocked, and existing files trigger a conflict warning).
+5. Configure the schedule and click **Save** — only then is the script written to `/jffs/scripts/` with Unix (`LF`) line endings and `chmod 755`, and the task registered in `cru`.
+
+> **Viewing & Cleanup**: Each task referencing a `/jffs/scripts/` script shows a **Code** button that opens a read-only viewer modal with line numbers and clipboard copy. When deleting a task whose script is no longer used by any other job, Scheduler asks whether to delete the script file from the router too.
+
+#### Option 2: Create Your Script Manually via SSH
 
 1. **Create your script via SSH** in `/jffs/scripts/`:
    ```sh

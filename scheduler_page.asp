@@ -290,6 +290,45 @@
 #overDiv {
     z-index: 20002 !important;
 }
+.sched-upload-card {
+    background-color: #1F2D35;
+    border: 1px solid #485860;
+    padding: 8px 10px;
+    margin-top: 6px;
+}
+.sched-upload-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.sched-upload-err {
+    background-color: #3D1B1B;
+    border: 1px solid #A94442;
+    color: #FFB4B4;
+    font-family: Courier New, Courier, monospace;
+    font-size: 11px;
+    padding: 6px 8px;
+    margin-top: 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.sched-upload-warn {
+    background-color: #4A3810;
+    border: 1px solid #8A6D3B;
+    color: #FFCC00;
+    font-size: 11px;
+    padding: 5px 8px;
+    margin-top: 6px;
+    line-height: 1.35;
+}
+.sched-modal-wide {
+    width: 720px;
+}
+.sched-view-code-btn {
+    margin-top: 4px !important;
+    display: inline-block;
+}
 /* ]]> */
 </style>
 </head>
@@ -439,7 +478,7 @@
                 </td>
             </tr>
 
-            <!-- Discovered Scripts & Quick Command Presets -->
+            <!-- Discovered Scripts, .sh File Upload & Quick Command Presets -->
             <tr>
                 <th>
                     <a class="hintstyle" href="javascript:void(0);" data-hint="hint_modal_scripts"><span data-i18n="lbl_jffs_scripts">Скрипты /jffs/scripts/</span></a>
@@ -448,6 +487,35 @@
                     <select id="modal_discovered_script" class="input_option" onchange="onDiscoveredScriptSelect();" style="width:96%;">
                         <option value="" data-i18n="opt_select_script">-- Выбрать найденный скрипт (опционально) --</option>
                     </select>
+                </td>
+            </tr>
+            <tr>
+                <th>
+                    <a class="hintstyle" href="javascript:void(0);" data-hint="hint_modal_upload"><span data-i18n="lbl_upload_script">Загрузить скрипт (.sh)</span></a>
+                </th>
+                <td>
+                    <input type="file" id="modal_script_file" accept=".sh,text/x-shellscript,text/plain" style="display:none;" onchange="onModalScriptFileChange();" />
+                    <div class="sched-upload-row">
+                        <input type="button" class="button_gen sched-btn-sm" id="btn_choose_script_file" data-i18n-val="btn_choose_sh" value="Выбрать .sh файл..." onclick="triggerScriptFilePicker();" />
+                        <span class="sched-subtext" style="display:inline; margin-top:0;" data-i18n="upload_defer_note">&#8804; 16 КБ; запишется в /jffs/scripts/ при сохранении</span>
+                    </div>
+                    <div id="modal_script_card" class="sched-upload-card" style="display:none;">
+                        <div class="sched-upload-row">
+                            <span style="font-family:Courier New, monospace; font-size:12px; color:#CCCCCC;">/jffs/scripts/</span>
+                            <input type="text" id="modal_script_filename" class="input_15_table" maxlength="64" style="width:185px; font-family:Courier New, monospace;" oninput="onStagedFilenameInput();" autocorrect="off" autocapitalize="off" />
+                            <span id="modal_script_meta" class="sched-subtext" style="display:inline; margin-top:0;"></span>
+                            <input type="button" class="button_gen sched-btn-sm" id="btn_toggle_script_preview" data-i18n-val="btn_show_code" value="Показать код" onclick="toggleStagedScriptPreview();" />
+                            <input type="button" class="button_gen sched-btn-sm" id="btn_clear_script_file" data-i18n-val="btn_remove_file" value="Убрать файл" onclick="clearStagedScript();" />
+                        </div>
+                        <div style="margin-top:6px;">
+                            <span id="modal_script_status_pill" class="sched-status-pill"></span>
+                        </div>
+                        <div id="modal_script_warnings" style="display:none;"></div>
+                        <div id="modal_script_error_box" class="sched-upload-err" style="display:none;"></div>
+                        <div id="modal_script_preview_wrap" style="display:none; margin-top:6px;">
+                            <textarea id="modal_script_preview" rows="8" wrap="off" readonly="readonly" class="textarea_ssh_table"></textarea>
+                        </div>
+                    </div>
                 </td>
             </tr>
             <tr>
@@ -472,7 +540,28 @@
     </table>
     <div style="margin-top: 12px; text-align: right;">
         <input type="button" class="button_gen" value="Отменить" data-i18n-val="btn_cancel" onclick="closeTaskModal();" style="margin-right:8px;" />
-        <input type="button" class="button_gen" value="Сохранить" data-i18n-val="btn_save" onclick="saveTaskFromModal();" />
+        <input type="button" class="button_gen" id="btn_modal_save" value="Сохранить" data-i18n-val="btn_save" onclick="saveTaskFromModal();" />
+    </div>
+</div>
+
+<!-- Modal background and dialog for Read-Only Script Viewer -->
+<div id="script_view_modal_bg" class="popup_bg" style="display:none; z-index:10002;" onclick="closeScriptViewModal();"></div>
+<div id="script_view_modal" class="sched-modal-box sched-modal-wide" style="display:none; z-index:10003;">
+    <div class="sched-thead-bar" style="margin-bottom:8px;">
+        <div class="formfonttitle" style="font-size:14px; margin:0;" data-i18n="modal_view_script_title">Просмотр скрипта</div>
+        <span id="script_view_path" class="sched-cron-pill" style="margin-top:0;"></span>
+    </div>
+    <div class="sched-modal-divider"></div>
+    <div class="sched-upload-row" style="justify-content:space-between; margin-bottom:8px;">
+        <span id="script_view_status_pill" class="sched-status-pill"></span>
+        <span id="script_view_meta" class="sched-subtext" style="display:inline; margin-top:0;"></span>
+    </div>
+    <div id="script_view_error" class="sched-upload-err" style="display:none; margin-bottom:8px;"></div>
+    <textarea id="script_view_textarea" rows="18" wrap="off" readonly="readonly" class="textarea_ssh_table"></textarea>
+    <div style="margin-top: 12px; text-align: right;">
+        <span id="script_view_copy_msg" class="sched-subtext" style="display:inline; margin-right:10px; color:#98FB98;"></span>
+        <input type="button" class="button_gen" id="btn_script_view_copy" value="Копировать" data-i18n-val="btn_copy_code" onclick="copyViewedScript();" style="margin-right:8px;" />
+        <input type="button" class="button_gen" value="Закрыть" data-i18n-val="btn_close" onclick="closeScriptViewModal();" />
     </div>
 </div>
 
@@ -965,7 +1054,46 @@ var SCHEDULER_LANG = {
         hint_syslog_filter: "Фильтр по подстроке (без учёта регистра) для поиска записей crond, планировщика и скриптов в системном журнале /tmp/syslog.log. Кнопка «Обновить» заново считывает журнал и список задач cru.",
         hint_reset: "Удалить все задачи Планировщика и отключить аддон, не затрагивая сторонние задачи и настройки роутера.",
         hint_export: "Скачать резервную копию всех ваших задач и настроек в локальный JSON-файл.",
-        hint_import: "Выберите ранее сохранённый JSON-файл и нажмите «Загрузить», чтобы восстановить задачи и настройки в форму."
+        hint_import: "Выберите ранее сохранённый JSON-файл и нажмите «Загрузить», чтобы восстановить задачи и настройки в форму.",
+
+        lbl_upload_script: "Загрузить скрипт (.sh)",
+        btn_choose_sh: "Выбрать .sh файл...",
+        upload_defer_note: "≤ 16 КБ; запишется в /jffs/scripts/ при сохранении",
+        btn_show_code: "Показать код",
+        btn_hide_code: "Скрыть код",
+        btn_remove_file: "Убрать файл",
+        btn_view_script: "Код",
+        btn_copy_code: "Копировать",
+        btn_close: "Закрыть",
+        modal_view_script_title: "Просмотр скрипта",
+        upload_checking_router: "Проверка sh -n в /tmp...",
+        upload_valid_ok: "Синтаксис проверен (sh -n: OK)",
+        upload_valid_err: "Ошибка проверки скрипта",
+        upload_saving_script: "Сохранение скрипта...",
+        upload_warn_crlf: "Обнаружены переносы строк Windows (CRLF) — при сохранении будут автоматически преобразованы в Unix (LF).",
+        upload_warn_bash: "Обнаружен заголовок #!/bin/bash: на роутерах Asuswrt-Merlin по умолчанию используется BusyBox ash (/bin/sh). Убедитесь, что скрипт не использует bash-специфичный синтаксис.",
+        upload_warn_no_shebang: "В первой строке отсутствует заголовок #!/bin/sh — рекомендуется добавить его для корректного запуска через crond.",
+        upload_warn_exists: "Файл /jffs/scripts/{name} уже существует на роутере. Переименуйте файл или подтвердите перезапись при сохранении.",
+        upload_err_ext: "Поддерживаются только файлы сценариев с расширением .sh.",
+        upload_err_empty: "Выбранный файл пуст.",
+        upload_err_too_large: "Размер файла ({size}) превышает лимит {max}.",
+        upload_err_binary: "Обнаружен бинарный файл или недопустимые управляющие байты. Загрузите текстовый shell-скрипт.",
+        upload_err_encoding: "Файл не является корректным текстом UTF-8.",
+        upload_err_invalid_name: "Недопустимое имя файла. Используйте латинские буквы, цифры, точки, дефисы или подчёркивания с расширением .sh (без путей и ..).",
+        upload_err_reserved: "Имя «{name}» зарезервировано системным хуком прошивки Asuswrt-Merlin и запрещено к перезаписи.",
+        upload_err_router_timeout: "Не удалось получить ответ от роутера при проверке скрипта (таймаут).",
+        upload_err_wait_check: "Дождитесь завершения проверки синтаксиса скрипта на роутере.",
+        confirm_script_overwrite: "Файл {path} уже существует на роутере.\n\nПерезаписать его новым загруженным скриптом?",
+        confirm_delete_script_file: "Скрипт {path} больше не используется ни в одной задаче.\n\nУдалить также сам файл скрипта с роутера?",
+        script_view_loading: "Загрузка содержимого скрипта с роутера...",
+        script_view_truncated: "Файл слишком большой — показаны первые 32 КБ.",
+        script_view_exec: "Исполняемый (chmod +x)",
+        script_view_nonexec: "Нет прав +x (неисполняемый)",
+        script_view_copied: "Скопировано в буфер обмена",
+        script_view_copy_fail: "Не удалось скопировать автоматически — выделите текст вручную",
+        script_view_err_timeout: "Таймаут загрузки содержимого скрипта с роутера.",
+        script_view_lines_fmt: "{lines} строк | {size}",
+        hint_modal_upload: "Позволяет выбрать локальный .sh-файл с вашего компьютера. После выбора файл сразу проверяется в браузере и на роутере (sh -n в /tmp без записи на флеш JFFS). Фактическая запись в /jffs/scripts/ (с chmod 755 и LF) происходит только после нажатия «Сохранить»."
     },
     en: {
         page_title: "Administration - Scheduler",
@@ -1151,7 +1279,46 @@ var SCHEDULER_LANG = {
         hint_syslog_filter: "Case-insensitive substring filter for crond, scheduler, and script entries in /tmp/syslog.log. Click \"Refresh\" to reload syslog and cru jobs.",
         hint_reset: "Remove all Scheduler tasks and disable the addon while keeping third-party cron jobs and router settings intact.",
         hint_export: "Download a local JSON backup of all Scheduler tasks and settings.",
-        hint_import: "Choose a previously saved JSON backup file and click \"Upload\" to restore tasks and settings into the form."
+        hint_import: "Choose a previously saved JSON backup file and click \"Upload\" to restore tasks and settings into the form.",
+
+        lbl_upload_script: "Upload Script (.sh)",
+        btn_choose_sh: "Choose .sh file...",
+        upload_defer_note: "≤ 16 KB; written to /jffs/scripts/ on Save",
+        btn_show_code: "Show code",
+        btn_hide_code: "Hide code",
+        btn_remove_file: "Remove file",
+        btn_view_script: "Code",
+        btn_copy_code: "Copy",
+        btn_close: "Close",
+        modal_view_script_title: "Script Viewer",
+        upload_checking_router: "Checking sh -n in /tmp...",
+        upload_valid_ok: "Syntax OK (sh -n passed)",
+        upload_valid_err: "Script validation error",
+        upload_saving_script: "Saving script...",
+        upload_warn_crlf: "Windows line endings (CRLF) detected — they will be converted to Unix (LF) on Save.",
+        upload_warn_bash: "#!/bin/bash detected: Asuswrt-Merlin uses BusyBox ash (/bin/sh) by default. Make sure no bash-only syntax is used.",
+        upload_warn_no_shebang: "Missing #!/bin/sh on the first line — recommended for reliable execution under crond.",
+        upload_warn_exists: "File /jffs/scripts/{name} already exists on the router. Rename it or confirm overwrite when saving.",
+        upload_err_ext: "Only .sh shell script files are supported.",
+        upload_err_empty: "Selected file is empty.",
+        upload_err_too_large: "File size ({size}) exceeds the {max} limit.",
+        upload_err_binary: "Binary file or invalid control bytes detected. Please upload a plain-text shell script.",
+        upload_err_encoding: "File is not valid UTF-8 text.",
+        upload_err_invalid_name: "Invalid filename. Use letters, digits, dots, hyphens, or underscores ending in .sh (no paths or ..).",
+        upload_err_reserved: "Filename \"{name}\" is a reserved Asuswrt-Merlin firmware hook and cannot be overwritten.",
+        upload_err_router_timeout: "Timed out waiting for router script syntax check.",
+        upload_err_wait_check: "Please wait for the router syntax check to finish.",
+        confirm_script_overwrite: "File {path} already exists on the router.\n\nOverwrite it with the uploaded script?",
+        confirm_delete_script_file: "Script {path} is no longer used by any task.\n\nDelete the script file from the router as well?",
+        script_view_loading: "Loading script content from router...",
+        script_view_truncated: "File is large — showing the first 32 KB.",
+        script_view_exec: "Executable (chmod +x)",
+        script_view_nonexec: "Not executable (-x)",
+        script_view_copied: "Copied to clipboard",
+        script_view_copy_fail: "Could not copy automatically — please copy manually",
+        script_view_err_timeout: "Timed out loading script content from router.",
+        script_view_lines_fmt: "{lines} lines | {size}",
+        hint_modal_upload: "Select a local .sh script from your computer. It is checked immediately in the browser and on the router (sh -n in /tmp RAM without touching JFFS). The file is written to /jffs/scripts/ (with chmod 755 and LF endings) only when you click Save."
     }
 };
 
@@ -1177,11 +1344,28 @@ var saveQueued = false;
 var togglingRowIndex = -1;
 var authStartTs = Date.now();
 var autologoutMinutes = 0;
-var ADDON_VERSION = "1.0.2";
+var ADDON_VERSION = "1.1.0";
 var statusVersionSynced = false;
 
+var SCRIPT_MAX_BYTES = 16384;
+var SCRIPT_CHUNK_SIZE = 1800;
+var RESERVED_JFFS_SCRIPTS = {
+    "init-start": true, "services-start": true, "services-stop": true,
+    "wan-start": true, "wan-event": true, "firewall-start": true, "nat-start": true,
+    "dnsmasq.postconf": true, "post-mount": true, "pre-mount": true, "unmount": true,
+    "service-event": true, "service-event-end": true, "ddns-start": true,
+    "openvpn-event": true, "wgclient-start": true, "wgclient-stop": true,
+    "wgserver-start": true, "wgserver-stop": true, "smb.postconf": true,
+    "smb.conf.add": true, "update-notification": true, "ledsoff": true,
+    "ledson": true, "cru-script": true
+};
+var stagedScript = null;
+var isModalSaving = false;
+var viewedScriptRaw = "";
+var viewedScriptReqId = "";
+
 var routerStatus = {
-    version: "1.0.2",
+    version: "1.1.0",
     enabled: 1,
     service_status: "running",
     crond_running: true,
@@ -1256,6 +1440,9 @@ function applyLanguage() {
     renderExternalJobsTable();
     renderSyslogOutput();
     updateSchedulePreview();
+    if (stagedScript) {
+        renderStagedScriptCard();
+    }
 }
 
 function showHint(hintKey) {
@@ -1836,8 +2023,623 @@ function updateSchedulePreview() {
 }
 
 /* ============================================================================
- * 6. Task Modal, Presets & Discovered Scripts
+ * 6. Task Modal, Script Upload/Validation, Viewer & Presets
  * ============================================================================ */
+function formatBytesHuman(bytes) {
+    var b = Number(bytes) || 0;
+    if (b < 1024) return b + " B";
+    return (b / 1024).toFixed(1) + " KB";
+}
+
+function formatCodeWithLineNumbers(text) {
+    var lines = String(text || "").split("\n");
+    if (lines.length > 1 && lines[lines.length - 1] === "") {
+        lines.pop();
+    }
+    var width = String(Math.max(1, lines.length)).length;
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+        var num = String(i + 1);
+        while (num.length < width) num = " " + num;
+        out.push(num + " | " + lines[i]);
+    }
+    return out.join("\n");
+}
+
+function isReservedScriptName(name) {
+    var n = String(name || "");
+    if (!n || n.charAt(0) === "." || /\.(bak|tmp)$/i.test(n)) return true;
+    var stem = n.replace(/\.sh$/i, "");
+    return !!RESERVED_JFFS_SCRIPTS[n] || !!RESERVED_JFFS_SCRIPTS[stem];
+}
+
+function validateScriptFilename(name) {
+    var n = String(name || "").trim();
+    if (!n || n.length > 64 || n.indexOf("/") !== -1 || n.indexOf("\\") !== -1 || n.indexOf("..") !== -1) {
+        return { ok: false, code: "invalid_name", error: t("upload_err_invalid_name") };
+    }
+    if (isReservedScriptName(n)) {
+        return { ok: false, code: "reserved", error: t("upload_err_reserved", { name: n }) };
+    }
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.sh$/.test(n)) {
+        return { ok: false, code: "invalid_name", error: t("upload_err_invalid_name") };
+    }
+    return { ok: true, code: "ok", error: "" };
+}
+
+function isDiscoveredScriptName(name) {
+    for (var i = 0; i < discoveredScripts.length; i++) {
+        if (discoveredScripts[i] && discoveredScripts[i].name === name) return true;
+    }
+    return false;
+}
+
+function extractTaskJffsScriptName(command) {
+    var cmd = String(command || "").trim();
+    if (!cmd) return "";
+    var m = cmd.match(/^(?:(?:\/bin\/|\/usr\/bin\/)?(?:sh|ash)\s+)?['"]?\/jffs\/scripts\/([a-zA-Z0-9][a-zA-Z0-9._-]*)['"]?(?:\s|$|;|&&|\|\|)/);
+    if (!m || !m[1]) return "";
+    var fname = m[1];
+    if (fname.indexOf("..") !== -1 || isReservedScriptName(fname)) return "";
+    return fname;
+}
+
+function cmdReferencesScriptPath(cmd, scriptPath) {
+    var s = String(cmd || "");
+    var idx = s.indexOf(scriptPath);
+    while (idx !== -1) {
+        var beforeOk = (idx === 0) || /[\s'"=;|&]/.test(s.charAt(idx - 1));
+        var afterIdx = idx + scriptPath.length;
+        var afterOk = (afterIdx >= s.length) || /[\s'"=;|&]/.test(s.charAt(afterIdx));
+        if (beforeOk && afterOk) return true;
+        idx = s.indexOf(scriptPath, idx + 1);
+    }
+    return false;
+}
+
+function isScriptUsedElsewhere(scriptPath, excludeTaskIdx) {
+    for (var i = 0; i < managedTasks.length; i++) {
+        if (i === excludeTaskIdx) continue;
+        if (managedTasks[i] && cmdReferencesScriptPath(managedTasks[i].command, scriptPath)) {
+            return true;
+        }
+    }
+    for (var j = 0; j < externalJobs.length; j++) {
+        if (externalJobs[j] && cmdReferencesScriptPath(externalJobs[j].command, scriptPath)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function buildScriptChunkKeys(reqId, name, contentLf, overwrite) {
+    var b64 = utf8ToBase64(contentLf);
+    var keys = {
+        scheduler_scr_req_id: reqId,
+        scheduler_scr_name: name,
+        scheduler_scr_overwrite: overwrite ? "1" : "0"
+    };
+    var count = 0;
+    for (var i = 0; i < b64.length; i += SCRIPT_CHUNK_SIZE) {
+        keys["scheduler_scr_c" + count] = b64.slice(i, i + SCRIPT_CHUNK_SIZE);
+        count++;
+    }
+    if (count === 0) {
+        keys["scheduler_scr_c0"] = "";
+        count = 1;
+    }
+    keys.scheduler_scr_cnt = String(count);
+    return keys;
+}
+
+function pollScriptResult(reqId, maxAttempts, intervalMs, onMatch, onTimeout) {
+    var attempts = 0;
+    var done = false;
+    var pollTimer = null;
+
+    function tick() {
+        if (done) return;
+        attempts++;
+        xhrGet("/user/scheduler_script.htm", function(err, text) {
+            if (done) return;
+            if (!err && text) {
+                try {
+                    var parsed = JSON.parse(text);
+                    if (parsed && typeof parsed === "object" && parsed.req_id === reqId) {
+                        done = true;
+                        if (pollTimer) clearInterval(pollTimer);
+                        onMatch(parsed);
+                        return;
+                    }
+                } catch (e) {}
+            }
+            if (attempts >= maxAttempts) {
+                done = true;
+                if (pollTimer) clearInterval(pollTimer);
+                if (typeof onTimeout === "function") onTimeout();
+            }
+        });
+    }
+
+    pollTimer = setInterval(tick, intervalMs || 300);
+    tick();
+}
+
+function setModalSaveBusy(busy) {
+    isModalSaving = !!busy;
+    var btn = document.getElementById("btn_modal_save");
+    if (btn) {
+        btn.disabled = isModalSaving;
+        btn.value = isModalSaving ? t("upload_saving_script") : t("btn_save");
+    }
+}
+
+function triggerScriptFilePicker() {
+    var inp = document.getElementById("modal_script_file");
+    if (!inp) return;
+    inp.value = "";
+    inp.click();
+}
+
+function clearStagedScript(keepCommand) {
+    var prevTarget = stagedScript ? stagedScript.targetName : "";
+    stagedScript = null;
+    var inp = document.getElementById("modal_script_file");
+    if (inp) inp.value = "";
+    var card = document.getElementById("modal_script_card");
+    if (card) card.style.display = "none";
+    var wrap = document.getElementById("modal_script_preview_wrap");
+    if (wrap) wrap.style.display = "none";
+    var btnPrev = document.getElementById("btn_toggle_script_preview");
+    if (btnPrev) btnPrev.value = t("btn_show_code");
+
+    if (!keepCommand && prevTarget) {
+        var cmdEl = document.getElementById("modal_task_command");
+        var expectedPath = "/jffs/scripts/" + prevTarget;
+        if (cmdEl && cmdEl.value.trim().indexOf(expectedPath) === 0) {
+            cmdEl.value = "";
+        }
+    }
+}
+
+function toggleStagedScriptPreview() {
+    if (!stagedScript) return;
+    stagedScript.previewOpen = !stagedScript.previewOpen;
+    renderStagedScriptCard();
+}
+
+function renderStagedScriptCard() {
+    var card = document.getElementById("modal_script_card");
+    var fnameEl = document.getElementById("modal_script_filename");
+    var metaEl = document.getElementById("modal_script_meta");
+    var pillEl = document.getElementById("modal_script_status_pill");
+    var warnEl = document.getElementById("modal_script_warnings");
+    var errEl = document.getElementById("modal_script_error_box");
+    var prevWrap = document.getElementById("modal_script_preview_wrap");
+    var prevArea = document.getElementById("modal_script_preview");
+    var btnPrev = document.getElementById("btn_toggle_script_preview");
+
+    if (!stagedScript) {
+        if (card) card.style.display = "none";
+        return;
+    }
+    if (card) card.style.display = "block";
+    if (fnameEl && fnameEl.value !== stagedScript.targetName) {
+        fnameEl.value = stagedScript.targetName;
+    }
+    if (metaEl) {
+        metaEl.textContent = formatBytesHuman(stagedScript.sizeBytes);
+    }
+
+    var nameCheck = validateScriptFilename(stagedScript.targetName);
+    var activeError = stagedScript.clientError || (!nameCheck.ok ? nameCheck.error : "") || stagedScript.routerError || "";
+
+    if (pillEl) {
+        if (activeError) {
+            pillEl.className = "sched-status-pill sched-pill-err";
+            pillEl.textContent = t("upload_valid_err");
+        } else if (stagedScript.routerState === "checking") {
+            pillEl.className = "sched-status-pill sched-pill-warn";
+            pillEl.textContent = t("upload_checking_router");
+        } else if (stagedScript.routerState === "ok") {
+            pillEl.className = "sched-status-pill sched-pill-ok";
+            pillEl.textContent = t("upload_valid_ok");
+        } else {
+            pillEl.className = "sched-status-pill sched-pill-warn";
+            pillEl.textContent = t("upload_checking_router");
+        }
+    }
+
+    var warnings = [];
+    if (stagedScript.warnings && stagedScript.warnings.length > 0) {
+        for (var i = 0; i < stagedScript.warnings.length; i++) {
+            warnings.push(stagedScript.warnings[i]);
+        }
+    }
+    if (nameCheck.ok && (isDiscoveredScriptName(stagedScript.targetName) || stagedScript.routerExists)) {
+        warnings.push(t("upload_warn_exists", { name: stagedScript.targetName }));
+    }
+
+    if (warnEl) {
+        if (warnings.length > 0) {
+            warnEl.innerHTML = "";
+            for (var w = 0; w < warnings.length; w++) {
+                var divW = document.createElement("div");
+                divW.className = "sched-upload-warn";
+                divW.textContent = warnings[w];
+                warnEl.appendChild(divW);
+            }
+            warnEl.style.display = "block";
+        } else {
+            warnEl.innerHTML = "";
+            warnEl.style.display = "none";
+        }
+    }
+
+    if (errEl) {
+        if (activeError) {
+            errEl.textContent = activeError;
+            errEl.style.display = "block";
+        } else {
+            errEl.textContent = "";
+            errEl.style.display = "none";
+        }
+    }
+
+    if (btnPrev) {
+        btnPrev.style.display = stagedScript.contentLf ? "inline-block" : "none";
+        btnPrev.value = stagedScript.previewOpen ? t("btn_hide_code") : t("btn_show_code");
+    }
+    if (prevWrap && prevArea) {
+        if (stagedScript.previewOpen && stagedScript.contentLf) {
+            prevArea.value = formatCodeWithLineNumbers(stagedScript.contentLf);
+            prevWrap.style.display = "block";
+        } else {
+            prevWrap.style.display = "none";
+        }
+    }
+}
+
+function checkStagedScriptOnRouter() {
+    if (!stagedScript || stagedScript.clientError) return;
+    var nameCheck = validateScriptFilename(stagedScript.targetName);
+    if (!nameCheck.ok) {
+        stagedScript.routerState = "idle";
+        stagedScript.routerError = "";
+        renderStagedScriptCard();
+        return;
+    }
+
+    var reqId = "chk_" + Date.now() + "_" + (++xhrReqSeq);
+    stagedScript.checkReqId = reqId;
+    stagedScript.routerState = "checking";
+    stagedScript.routerError = "";
+    renderStagedScriptCard();
+
+    var keys = buildScriptChunkKeys(reqId, stagedScript.targetName, stagedScript.contentLf, false);
+    submitViaMerlinApi("scheduler_script_check", 0, keys, function() {
+        pollScriptResult(reqId, 25, 250, function(res) {
+            if (!stagedScript || stagedScript.checkReqId !== reqId) return;
+            stagedScript.routerExists = !!res.exists;
+            if (res.ok) {
+                stagedScript.routerState = "ok";
+                stagedScript.routerError = "";
+            } else {
+                stagedScript.routerState = "error";
+                stagedScript.routerError = res.error || t("upload_valid_err");
+            }
+            renderStagedScriptCard();
+        }, function() {
+            if (!stagedScript || stagedScript.checkReqId !== reqId) return;
+            stagedScript.routerState = "error";
+            stagedScript.routerError = t("upload_err_router_timeout");
+            renderStagedScriptCard();
+        });
+    }, true);
+}
+
+function onStagedFilenameInput() {
+    if (!stagedScript) return;
+    var fnameEl = document.getElementById("modal_script_filename");
+    var cmdEl = document.getElementById("modal_task_command");
+    var prevName = stagedScript.targetName;
+    var newName = fnameEl ? fnameEl.value.trim() : "";
+    stagedScript.targetName = newName;
+    stagedScript.routerExists = false;
+
+    if (cmdEl && newName && newName.indexOf("/") === -1 && newName.indexOf("..") === -1) {
+        var curCmd = cmdEl.value.trim();
+        var prevPath = "/jffs/scripts/" + prevName;
+        if (!curCmd) {
+            cmdEl.value = "/jffs/scripts/" + newName;
+        } else if (curCmd === prevPath || curCmd.indexOf(prevPath + " ") === 0) {
+            cmdEl.value = "/jffs/scripts/" + newName + curCmd.slice(prevPath.length);
+        }
+    }
+
+    var nc = validateScriptFilename(newName);
+    if (!stagedScript.clientError && nc.ok && stagedScript.routerState === "idle") {
+        checkStagedScriptOnRouter();
+        return;
+    }
+    if (!nc.ok) {
+        stagedScript.routerError = "";
+    }
+    renderStagedScriptCard();
+}
+
+function onModalScriptFileChange() {
+    var inp = document.getElementById("modal_script_file");
+    if (!inp || !inp.files || inp.files.length === 0) return;
+    var file = inp.files[0];
+    var origName = String(file.name || "script.sh");
+    var safeSuggested = origName.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^[._-]+/, "");
+    if (!safeSuggested) safeSuggested = "custom_script.sh";
+    if (!/\.sh$/i.test(safeSuggested) && /\.sh$/i.test(origName)) {
+        safeSuggested = safeSuggested + ".sh";
+    }
+
+    var state = {
+        origName: origName,
+        targetName: /\.sh$/i.test(origName) ? safeSuggested : origName,
+        sizeBytes: file.size || 0,
+        contentLf: "",
+        clientError: "",
+        warnings: [],
+        routerState: "idle",
+        routerError: "",
+        routerExists: false,
+        checkReqId: "",
+        previewOpen: false
+    };
+
+    if (!/\.sh$/i.test(origName)) {
+        state.clientError = t("upload_err_ext");
+        stagedScript = state;
+        renderStagedScriptCard();
+        return;
+    }
+    if (!file.size || file.size === 0) {
+        state.clientError = t("upload_err_empty");
+        stagedScript = state;
+        renderStagedScriptCard();
+        return;
+    }
+    if (file.size > SCRIPT_MAX_BYTES) {
+        state.clientError = t("upload_err_too_large", {
+            size: formatBytesHuman(file.size),
+            max: formatBytesHuman(SCRIPT_MAX_BYTES)
+        });
+        stagedScript = state;
+        renderStagedScriptCard();
+        return;
+    }
+
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+        var buf = ev.target.result;
+        var bytes = new Uint8Array(buf);
+
+        for (var i = 0; i < bytes.length; i++) {
+            var b = bytes[i];
+            if (b === 0 || (b < 32 && b !== 9 && b !== 10 && b !== 13)) {
+                state.clientError = t("upload_err_binary");
+                stagedScript = state;
+                renderStagedScriptCard();
+                return;
+            }
+        }
+
+        var rawText = "";
+        try {
+            if (typeof TextDecoder !== "undefined") {
+                rawText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } else {
+                var binStr = "";
+                for (var k = 0; k < bytes.length; k++) {
+                    binStr += String.fromCharCode(bytes[k]);
+                }
+                rawText = decodeURIComponent(escape(binStr));
+            }
+        } catch (e) {
+            state.clientError = t("upload_err_encoding");
+            stagedScript = state;
+            renderStagedScriptCard();
+            return;
+        }
+
+        if (rawText.charCodeAt(0) === 0xFEFF) {
+            rawText = rawText.slice(1);
+        }
+
+        var hadCrlf = rawText.indexOf("\r") !== -1;
+        var contentLf = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        if (!contentLf.trim()) {
+            state.clientError = t("upload_err_empty");
+            stagedScript = state;
+            renderStagedScriptCard();
+            return;
+        }
+
+        state.contentLf = contentLf;
+        if (hadCrlf) {
+            state.warnings.push(t("upload_warn_crlf"));
+        }
+        var firstLine = contentLf.split("\n")[0].trim();
+        if (/^#!.*\bbash\b/i.test(firstLine)) {
+            state.warnings.push(t("upload_warn_bash"));
+        } else if (firstLine.indexOf("#!") !== 0) {
+            state.warnings.push(t("upload_warn_no_shebang"));
+        }
+
+        stagedScript = state;
+
+        var cmdEl = document.getElementById("modal_task_command");
+        var nameEl = document.getElementById("modal_task_name");
+        var scrEl = document.getElementById("modal_discovered_script");
+        if (scrEl) scrEl.value = "";
+        if (cmdEl) cmdEl.value = "/jffs/scripts/" + state.targetName;
+        if (nameEl && !nameEl.value.trim()) {
+            nameEl.value = state.targetName.replace(/\.sh$/i, "").substring(0, 64);
+        }
+
+        var nc = validateScriptFilename(state.targetName);
+        if (!nc.ok) {
+            renderStagedScriptCard();
+            return;
+        }
+        checkStagedScriptOnRouter();
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+function saveStagedScriptToRouter(scriptState, overwrite, onOk, onErr) {
+    var reqId = "sav_" + Date.now() + "_" + (++xhrReqSeq);
+    var keys = buildScriptChunkKeys(reqId, scriptState.targetName, scriptState.contentLf, overwrite);
+    submitViaMerlinApi("scheduler_script_save", 0, keys, function() {
+        pollScriptResult(reqId, 30, 300, function(res) {
+            if (res.ok) {
+                onOk(res);
+            } else {
+                onErr(res);
+            }
+        }, function() {
+            onErr({ code: "timeout", error: t("upload_err_router_timeout") });
+        });
+    }, true);
+}
+
+function deleteScriptFromRouter(scriptName) {
+    var reqId = "del_" + Date.now() + "_" + (++xhrReqSeq);
+    submitViaMerlinApi("scheduler_script_delete", 0, {
+        scheduler_scr_req_id: reqId,
+        scheduler_scr_name: scriptName
+    }, function() {
+        pollScriptResult(reqId, 20, 250, function() {
+            loadRouterStatus();
+        }, function() {
+            loadRouterStatus();
+        });
+    }, true);
+}
+
+function openScriptViewModal(scriptName) {
+    var bg = document.getElementById("script_view_modal_bg");
+    var box = document.getElementById("script_view_modal");
+    var pathEl = document.getElementById("script_view_path");
+    var pillEl = document.getElementById("script_view_status_pill");
+    var metaEl = document.getElementById("script_view_meta");
+    var errEl = document.getElementById("script_view_error");
+    var areaEl = document.getElementById("script_view_textarea");
+    var copyMsg = document.getElementById("script_view_copy_msg");
+
+    viewedScriptRaw = "";
+    var reqId = "rd_" + Date.now() + "_" + (++xhrReqSeq);
+    viewedScriptReqId = reqId;
+
+    if (pathEl) pathEl.textContent = "/jffs/scripts/" + scriptName;
+    if (pillEl) {
+        pillEl.className = "sched-status-pill sched-pill-warn";
+        pillEl.textContent = t("script_view_loading");
+    }
+    if (metaEl) metaEl.textContent = "";
+    if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
+    if (areaEl) areaEl.value = "";
+    if (copyMsg) copyMsg.textContent = "";
+    if (bg) bg.style.display = "block";
+    if (box) box.style.display = "block";
+
+    submitViaMerlinApi("scheduler_script_read", 0, {
+        scheduler_scr_req_id: reqId,
+        scheduler_scr_name: scriptName
+    }, function() {
+        pollScriptResult(reqId, 25, 250, function(res) {
+            if (viewedScriptReqId !== reqId) return;
+            if (!res.ok) {
+                if (pillEl) {
+                    pillEl.className = "sched-status-pill sched-pill-err";
+                    pillEl.textContent = t("upload_valid_err");
+                }
+                if (errEl) {
+                    errEl.textContent = res.error || t("upload_valid_err");
+                    errEl.style.display = "block";
+                }
+                return;
+            }
+            viewedScriptRaw = res.content || "";
+            if (areaEl) areaEl.value = formatCodeWithLineNumbers(viewedScriptRaw);
+            if (pillEl) {
+                pillEl.className = res.executable ? "sched-status-pill sched-pill-ok" : "sched-status-pill sched-pill-warn";
+                pillEl.textContent = res.executable ? t("script_view_exec") : t("script_view_nonexec");
+            }
+            var lineCount = viewedScriptRaw ? viewedScriptRaw.split("\n").length : 0;
+            if (metaEl) {
+                metaEl.textContent = t("script_view_lines_fmt", {
+                    lines: lineCount,
+                    size: formatBytesHuman(res.size || 0)
+                });
+            }
+            if (res.truncated && errEl) {
+                errEl.textContent = t("script_view_truncated");
+                errEl.style.display = "block";
+            }
+        }, function() {
+            if (viewedScriptReqId !== reqId) return;
+            if (pillEl) {
+                pillEl.className = "sched-status-pill sched-pill-err";
+                pillEl.textContent = t("upload_valid_err");
+            }
+            if (errEl) {
+                errEl.textContent = t("script_view_err_timeout");
+                errEl.style.display = "block";
+            }
+        });
+    }, true);
+}
+
+function closeScriptViewModal() {
+    viewedScriptReqId = "";
+    var bg = document.getElementById("script_view_modal_bg");
+    var box = document.getElementById("script_view_modal");
+    if (bg) bg.style.display = "none";
+    if (box) box.style.display = "none";
+}
+
+function copyViewedScript() {
+    var copyMsg = document.getElementById("script_view_copy_msg");
+    var text = viewedScriptRaw || "";
+    if (!text) return;
+
+    function showCopied(ok) {
+        if (!copyMsg) return;
+        copyMsg.style.color = ok ? "#98FB98" : "#FFCC00";
+        copyMsg.textContent = ok ? t("script_view_copied") : t("script_view_copy_fail");
+        setTimeout(function() {
+            if (copyMsg) copyMsg.textContent = "";
+        }, 2500);
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function() {
+            showCopied(true);
+        }, function() {
+            showCopied(false);
+        });
+        return;
+    }
+
+    var tmp = document.createElement("textarea");
+    tmp.value = text;
+    tmp.style.position = "fixed";
+    tmp.style.left = "-9999px";
+    document.body.appendChild(tmp);
+    tmp.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(tmp);
+    showCopied(ok);
+}
+
 function populateDiscoveredScriptsSelect() {
     var sel = document.getElementById("modal_discovered_script");
     if (!sel) return;
@@ -1861,6 +2663,7 @@ function onDiscoveredScriptSelect() {
     var cmdEl = document.getElementById("modal_task_command");
     var nameEl = document.getElementById("modal_task_name");
     if (!sel || !sel.value) return;
+    clearStagedScript(true);
     if (cmdEl) cmdEl.value = sel.value;
     if (nameEl && !nameEl.value.trim()) {
         nameEl.value = sel.value.split("/").pop();
@@ -1870,6 +2673,7 @@ function onDiscoveredScriptSelect() {
 function fillCommandPreset(cmd, nameKey) {
     var cmdEl = document.getElementById("modal_task_command");
     var nameEl = document.getElementById("modal_task_name");
+    clearStagedScript(true);
     if (cmdEl) cmdEl.value = cmd;
     if (nameEl && !nameEl.value.trim() && nameKey) {
         nameEl.value = t(nameKey);
@@ -1879,6 +2683,8 @@ function fillCommandPreset(cmd, nameKey) {
 function openTaskModal(idx) {
     populateBuilderSelects();
     populateDiscoveredScriptsSelect();
+    setModalSaveBusy(false);
+    clearStagedScript(true);
     editingTaskIndex = idx;
 
     var titleEl = document.getElementById("modal_task_title");
@@ -1920,6 +2726,8 @@ function openTaskModal(idx) {
 }
 
 function closeTaskModal() {
+    if (isModalSaving) return;
+    clearStagedScript(true);
     document.getElementById("task_modal_bg").style.display = "none";
     document.getElementById("task_modal").style.display = "none";
     hideHint();
@@ -1945,6 +2753,7 @@ function generateTaskId(name) {
 }
 
 function saveTaskFromModal() {
+    if (isModalSaving) return;
     var nameEl = document.getElementById("modal_task_name");
     var enEl = document.getElementById("modal_task_enabled");
     var cmdEl = document.getElementById("modal_task_command");
@@ -1980,24 +2789,76 @@ function saveTaskFromModal() {
     }
     var enabled = (enEl && enEl.checked) ? 1 : 0;
 
-    if (editingTaskIndex >= 0 && editingTaskIndex < managedTasks.length) {
-        managedTasks[editingTaskIndex].name = name;
-        managedTasks[editingTaskIndex].enabled = enabled;
-        managedTasks[editingTaskIndex].cron = cron;
-        managedTasks[editingTaskIndex].command = cmd;
-    } else {
-        managedTasks.push({
-            id: generateTaskId(name),
-            enabled: enabled,
-            name: name,
-            cron: cron,
-            command: cmd
-        });
+    function commitTaskAndClose(finalCmd) {
+        if (editingTaskIndex >= 0 && editingTaskIndex < managedTasks.length) {
+            managedTasks[editingTaskIndex].name = name;
+            managedTasks[editingTaskIndex].enabled = enabled;
+            managedTasks[editingTaskIndex].cron = cron;
+            managedTasks[editingTaskIndex].command = finalCmd;
+        } else {
+            managedTasks.push({
+                id: generateTaskId(name),
+                enabled: enabled,
+                name: name,
+                cron: cron,
+                command: finalCmd
+            });
+        }
+
+        setModalSaveBusy(false);
+        stagedScript = null;
+        document.getElementById("task_modal_bg").style.display = "none";
+        document.getElementById("task_modal").style.display = "none";
+        hideHint();
+        renderManagedTasksTable();
+        saveAndApplySilent();
     }
 
-    closeTaskModal();
-    renderManagedTasksTable();
-    saveAndApplySilent();
+    if (stagedScript) {
+        var nameCheck = validateScriptFilename(stagedScript.targetName);
+        if (!nameCheck.ok) {
+            alert(nameCheck.error);
+            return;
+        }
+        if (stagedScript.clientError) {
+            alert(stagedScript.clientError);
+            return;
+        }
+        if (stagedScript.routerState === "checking") {
+            alert(t("upload_err_wait_check"));
+            return;
+        }
+        if (stagedScript.routerState === "error") {
+            alert(stagedScript.routerError || t("upload_valid_err"));
+            return;
+        }
+
+        var targetPath = "/jffs/scripts/" + stagedScript.targetName;
+        var hasConflict = isDiscoveredScriptName(stagedScript.targetName) || stagedScript.routerExists;
+        if (hasConflict) {
+            if (!confirm(t("confirm_script_overwrite", { path: targetPath }))) {
+                return;
+            }
+        }
+
+        setModalSaveBusy(true);
+        saveStagedScriptToRouter(stagedScript, hasConflict, function() {
+            commitTaskAndClose(cmd);
+        }, function(errRes) {
+            setModalSaveBusy(false);
+            if (stagedScript) {
+                if (errRes && errRes.code === "exists") {
+                    stagedScript.routerExists = true;
+                }
+                stagedScript.routerError = (errRes && errRes.error) ? errRes.error : t("upload_valid_err");
+                renderStagedScriptCard();
+            }
+            alert((errRes && errRes.error) ? errRes.error : t("upload_valid_err"));
+        });
+        return;
+    }
+
+    commitTaskAndClose(cmd);
 }
 
 /* ============================================================================
@@ -2169,7 +3030,21 @@ function renderManagedTasksTable() {
             tdCmd.style.width = "22%";
             tdCmd.className = "sched-cmd-cell";
             tdCmd.title = task.command || "";
-            tdCmd.textContent = task.command || "";
+            var cmdTextDiv = document.createElement("div");
+            cmdTextDiv.textContent = task.command || "";
+            tdCmd.appendChild(cmdTextDiv);
+            var scriptName = extractTaskJffsScriptName(task.command);
+            if (scriptName) {
+                var btnView = document.createElement("input");
+                btnView.type = "button";
+                btnView.className = "button_gen sched-btn-sm sched-view-code-btn";
+                btnView.value = t("btn_view_script");
+                btnView.title = "/jffs/scripts/" + scriptName;
+                btnView.onclick = (function(sn) {
+                    return function() { openScriptViewModal(sn); };
+                })(scriptName);
+                tdCmd.appendChild(btnView);
+            }
             tr.appendChild(tdCmd);
 
             var tdRun = document.createElement("td");
@@ -2222,11 +3097,23 @@ function toggleTaskEnabled(idx) {
 
 function deleteTask(idx) {
     if (idx < 0 || idx >= managedTasks.length) return;
-    var name = managedTasks[idx].name || managedTasks[idx].id;
+    var task = managedTasks[idx];
+    var name = task.name || task.id;
     if (!confirm(t("confirm_delete_task", { name: name }))) return;
+
+    var scriptName = extractTaskJffsScriptName(task.command);
+    var deleteScriptToo = false;
+    if (scriptName && isDiscoveredScriptName(scriptName) && !isScriptUsedElsewhere("/jffs/scripts/" + scriptName, idx)) {
+        deleteScriptToo = confirm(t("confirm_delete_script_file", { path: "/jffs/scripts/" + scriptName }));
+    }
+
     managedTasks.splice(idx, 1);
     renderManagedTasksTable();
-    saveAndApplySilent();
+    saveAndApplySilent(function() {
+        if (deleteScriptToo) {
+            deleteScriptFromRouter(scriptName);
+        }
+    });
 }
 
 function renderExternalJobsTable() {
@@ -2683,7 +3570,7 @@ function checkAddonUpdate() {
     var statusTxt = document.getElementById("ui_update_status_text");
     var badge = document.getElementById("ui_update_badge");
     var btnUp = document.getElementById("btn_do_update");
-    var current = routerStatus.version || "1.0.2";
+    var current = routerStatus.version || "1.1.0";
     if (statusTxt) {
         statusTxt.style.color = "#CCCCCC";
         statusTxt.textContent = t("update_checking");
@@ -2767,7 +3654,7 @@ function exportBackupJson() {
     var en1 = document.getElementById("sched_enable_1");
     var backupPayload = {
         addon: "asuswrt-merlin-scheduler",
-        version: routerStatus.version || "1.0.2",
+        version: routerStatus.version || "1.1.0",
         exported_at: new Date().toISOString(),
         settings: {
             enabled: (en1 && en1.checked) ? 1 : 0
@@ -2868,6 +3755,19 @@ function initSchedulerPage() {
 
     initHoverHints();
     initSessionAutologoutWatcher();
+    document.addEventListener("keydown", function(ev) {
+        if ((ev.key === "Escape" || ev.keyCode === 27)) {
+            var viewBox = document.getElementById("script_view_modal");
+            if (viewBox && viewBox.style.display !== "none") {
+                closeScriptViewModal();
+                return;
+            }
+            var taskBox = document.getElementById("task_modal");
+            if (taskBox && taskBox.style.display !== "none") {
+                closeTaskModal();
+            }
+        }
+    }, false);
     applyLanguage();
     loadRouterStatus();
     loadSyslogStatus();
