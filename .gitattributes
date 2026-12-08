@@ -1,0 +1,9 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# Explicitly enforce Unix LF line endings for router scripts and web assets
+*.sh text eol=lf
+*.asp text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf

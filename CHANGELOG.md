@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
+
+## [1.0.0] - 2026-12-08
+
+### Added
+- Native Asuswrt-Merlin Web UI addon integrated into **Administration (`menu_Setting`)** with dynamic `userX.asp` slot allocation and localized tab label (**Планировщик** / **Scheduler**).
+- Full bilingual RU/EN interface automatically synchronized with router firmware `preferred_lang` / `ui_lang`, plus hover tooltips (`overlib`) for every UI element.
+- Direct `cru` registration (`#sched_<id>#`) with zero wrapper overhead and zero flash wear, controlled by a global Enable/Disable master switch.
+- Hybrid Schedule Builder in task modal: visual schedule configurator (Daily, Weekly Mon–Sun, Every N days, Monthly, Every N hours, Every N minutes + HH:MM) and raw 5-field Cron mode with live validation, human-readable description, and next 3 run times preview.
+- Quick-fill Asuswrt-Merlin command presets (Reboot, Restart WAN, Restart dnsmasq, Restart Wi-Fi, Clear RAM cache, Restart WireGuard, Restart OpenVPN) and automatic discovery of custom user scripts in `/jffs/scripts/`.
+- Inline **Run Now** execution console with exit code, duration (ms), stdout/stderr capture, 30s timeout protection, and confirmation guard for destructive commands.
+- Read-only table of system/external `cru` tasks with human-readable schedule translations and live refresh.
+- Recent `crond` & script syslog viewer with filtering and automatic detection of quiet `crond -l 9` mode.
+- JSON backup export/import, surgical factory reset, GitHub update check & one-click update, and interactive CLI installer/uninstaller (`install.sh`).
