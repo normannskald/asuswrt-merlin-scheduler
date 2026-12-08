@@ -45,6 +45,51 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 
 ---
 
+### Как добавить свой скрипт
+
+Аддон автоматически сканирует каталог `/jffs/scripts/` и предлагает найденные пользовательские скрипты в выпадающем списке при создании задачи.
+
+#### 1. Создайте скрипт на роутере (SSH)
+
+Подключитесь к роутеру по SSH и создайте файл в `/jffs/scripts/` с произвольным именем (кроме зарезервированных системных хуков вроде `services-start`, `firewall-start`, `service-event` и файлов с расширениями `.bak`/`.tmp`):
+
+```sh
+cat << 'EOF' > /jffs/scripts/my-task.sh
+#!/bin/sh
+logger -t my-task "Запуск пользовательской задачи"
+# Ваши команды здесь, например:
+# service restart_dnsmasq
+logger -t my-task "Задача завершена"
+EOF
+```
+
+> **Совет по логированию**: используйте `logger -t <имя-файла-без-.sh> "..."` (в примере `my-task`). Планировщик автоматически добавляет имя скрипта в фильтр журнала, поэтому сообщения вашего скрипта будут сразу видны в блоке **Журнал событий crond и скриптов (syslog)** в веб-интерфейсе.
+
+#### 2. Выдайте права на выполнение
+
+```sh
+chmod 755 /jffs/scripts/my-task.sh
+```
+
+> Если вы загружали готовый скрипт с Windows, убедитесь, что в файле используются переносы строк Unix (LF), а не Windows (CRLF):
+> ```sh
+> sed -i 's/\r$//' /jffs/scripts/my-task.sh
+> ```
+
+#### 3. Добавьте задачу в веб-интерфейсе
+
+1. Откройте **Администрирование → Планировщик** (если страница уже была открыта до создания файла, обновите её или нажмите **Обновить**, чтобы пересканировать `/jffs/scripts/`).
+2. Нажмите кнопку **«+»** в заголовке таблицы **Добавить задачу**.
+3. Укажите **Название задачи** и настройте расписание в **Визуальном конструкторе** или в режиме **Ручной ввод Cron**.
+4. В выпадающем списке **Скрипты `/jffs/scripts/`** выберите `my-task.sh` — полный путь `/jffs/scripts/my-task.sh` подставится в поле **Команда / путь к скрипту** автоматически (при необходимости можно дописать аргументы или ввести любую однострочную shell-команду вручную).
+5. Нажмите **Сохранить** — задача сразу добавится в активное расписание `cru`.
+
+#### 4. Проверьте выполнение
+
+Нажмите кнопку **Запуск** в строке новой задачи. Под таблицей откроется консоль ручного запуска с выводом скрипта (`stdout`/`stderr`), кодом возврата (`rc=0` при успехе) и временем выполнения (таймаут — 30 секунд).
+
+---
+
 ### Безопасное удаление аддона без остатка
 
 ```sh
@@ -86,7 +131,7 @@ curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-schedul
 - **Прямая регистрация в `cru` без обёрток**: при сохранении настроек `scheduler.sh` напрямую регистрирует активные команды в системном `cru` с идентификатором `#sched_<id>#`. В момент срабатывания задачи `crond` запускает вашу команду напрямую — без промежуточных скриптов-обёрток и без записи на флеш-память `/jffs` (что полностью исключает дополнительный износ JFFS при частых или минутных задачах).
 - **Изоляция от сторонних задач**: аддон управляет исключительно записями с префиксом `#sched_`; все системные задания и задания других аддонов читаются через `cru l` только для отображения и никогда не модифицируются.
 - **Динамическое встраивание в Web UI**: слот `userX.asp` выделяется через штатную функцию `am_get_webui_page` (`/usr/sbin/helper.sh`), а пункт меню в разделе `menu_Setting` добавляется в копию `/tmp/menuTree.js` с блокировкой `flock` и bind-монтированием.
-- **Передача данных из браузера**: веб-интерфейс передаёт настройки через штатный механизм `amng_custom` (`/start_apply.htm` и `/applyapp.cgi`) с префиксом ключей `scheduler_*`, предварительно считывая существующие настройки других аддонов, чтобы не перезаписать их.
+- **Передача данных из браузера**: веб-интерфейс передаёт настройки через штатный механизм `amng_custom` (`/start_apply.htm` с `flag=background` для фоновых операций) с префиксом ключей `scheduler_*`, предварительно считывая существующие настройки других аддонов, чтобы не перезаписать их.
 - **Минимальные зависимости**: весь бэкенд написан на совместимом с BusyBox `ash` и `awk` без использования `jq` или GNU `timeout` (таймаут ручного запуска реализован средствами POSIX shell).
 
 ---
@@ -115,6 +160,37 @@ On Asuswrt-Merlin routers, recurring maintenance tasks — such as scheduled reb
 ```sh
 curl -fsSL https://raw.githubusercontent.com/normannskald/asuswrt-merlin-scheduler/main/install.sh | sh
 ```
+
+### How to Add Your Own Script
+
+Scheduler automatically scans `/jffs/scripts/` and lists your custom scripts in the task editor dropdown (standard firmware hook scripts like `services-start`, `firewall-start`, `service-event`, and `.bak`/`.tmp` files are filtered out).
+
+1. **Create your script via SSH** in `/jffs/scripts/`:
+   ```sh
+   cat << 'EOF' > /jffs/scripts/my-task.sh
+   #!/bin/sh
+   logger -t my-task "Starting custom scheduled task"
+   # Your commands here, for example:
+   # service restart_dnsmasq
+   logger -t my-task "Custom task completed"
+   EOF
+   ```
+   > **Tip**: Log messages with `logger -t <script-basename-without-.sh> "..."` (e.g., `my-task`) so they automatically appear in Scheduler's **crond & Script Syslog Events** viewer.
+
+2. **Make it executable** (and ensure Unix LF line endings if copied from Windows):
+   ```sh
+   chmod 755 /jffs/scripts/my-task.sh
+   sed -i 's/\r$//' /jffs/scripts/my-task.sh
+   ```
+
+3. **Create a task in the Web UI**:
+   - Open **Administration → Scheduler** (refresh the page or click **Refresh** if you created the file while the page was already open).
+   - Click the **+** icon next to **Add Task**.
+   - Enter a **Task Name**, configure the schedule in **Visual Builder** or **Raw Cron**, and pick `my-task.sh` from the **`/jffs/scripts/` List** dropdown (or enter any custom path/arguments manually).
+   - Click **Save** — the task is registered in `cru` immediately.
+
+4. **Test it on demand**:
+   - Click **Run** in the task's row to execute the script immediately and inspect its `stdout`/`stderr`, exit code, and duration in the inline console (30s timeout).
 
 ### Clean Uninstallation
 
