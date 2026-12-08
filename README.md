@@ -1,6 +1,6 @@
 # Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)
 
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg) ![Platform: Asuswrt-Merlin](https://img.shields.io/badge/Platform-Asuswrt--Merlin%20386%2F388%2F3004-red.svg) ![Latest Release](https://img.shields.io/badge/Release-v1.0.0-orange.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg) ![Platform: Asuswrt-Merlin](https://img.shields.io/badge/Platform-Asuswrt--Merlin%20386%2F388%2F3004-red.svg) [![Latest Release](https://img.shields.io/github/v/release/normannskald/asuswrt-merlin-scheduler?label=Release&color=orange)](https://github.com/normannskald/asuswrt-merlin-scheduler/releases/latest)
 
 [**🇷🇺 Русская документация**](#-%D1%80%D1%83%D1%81%D1%81%D0%BA%D0%B0%D1%8F-%D0%B4%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F) **| [🇬🇧 English Documentation](#-english-documentation)**
 
