@@ -11,7 +11,7 @@ export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/opt/bin:/opt/sbin:${PATH:-}"
 
 # --- Global Paths & Constants (env-overridable for sandbox testing) ---
 TAG="scheduler"
-VERSION="1.2.0"
+VERSION="1.2.1"
 GITHUB_REPO="normannskald/asuswrt-merlin-scheduler"
 RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 
@@ -22,7 +22,7 @@ CUSTOM_SETTINGS="${SCHED_CUSTOM_SETTINGS:-/jffs/addons/custom_settings.txt}"
 SYSLOG_PATH="${SCHED_SYSLOG_PATH:-/tmp/syslog.log}"
 MENUTREE_TMP="${SCHED_MENUTREE_TMP:-/tmp/menuTree.js}"
 MENUTREE_WWW="${SCHED_MENUTREE_WWW:-/www/require/modules/menuTree.js}"
-LOCKFILE="${SCHED_LOCKFILE:-/tmp/.scheduler_menutree.lock}"
+LOCKFILE="${SCHED_LOCKFILE:-/tmp/addonwebui.lock}"
 SAVE_TOK_FILE="${SCHED_SAVE_TOK_FILE:-/tmp/scheduler_save_tok}"
 RUN_TIMEOUT="${SCHED_RUN_TIMEOUT:-30}"
 
@@ -53,27 +53,66 @@ if [ -f /usr/sbin/helper.sh ] && [ -z "${SCHED_WWW_USER_DIR:-}" ]; then
     . /usr/sbin/helper.sh
 else
     am_get_webui_page() {
+        am_webui_page="none"
         local i=1
         while [ "$i" -le 20 ]; do
             local p="${WWW_USER_DIR}/user${i}.asp"
-            if [ ! -f "$p" ]; then
-                am_webui_page="user${i}.asp"
-                return 0
-            fi
-            if [ -n "${1:-}" ] && [ -f "$1" ]; then
-                local m1=$(md5sum "$1" 2>/dev/null | awk '{print $1}')
-                local m2=$(md5sum "$p" 2>/dev/null | awk '{print $1}')
+            if [ -f "$p" ] && [ -n "${1:-}" ] && [ -f "$1" ]; then
+                local m1=$(md5sum < "$1" 2>/dev/null)
+                local m2=$(md5sum < "$p" 2>/dev/null)
                 if [ -n "$m1" ] && [ "$m1" = "$m2" ]; then
                     am_webui_page="user${i}.asp"
                     return 0
                 fi
+            elif [ "$am_webui_page" = "none" ] && [ ! -f "$p" ]; then
+                am_webui_page="user${i}.asp"
             fi
             i=$((i + 1))
         done
-        am_webui_page="none"
+        [ "$am_webui_page" != "none" ] && return 0
         return 1
     }
 fi
+
+acquire_webui_lock_dir() {
+    local lock_dir="${LOCKFILE}.dir"
+    local tries=0
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        if [ -f "$lock_dir/pid" ]; then
+            local owner_pid=$(cat "$lock_dir/pid" 2>/dev/null | tr -cd '0-9')
+            if [ -n "$owner_pid" ] && ! kill -0 "$owner_pid" 2>/dev/null; then
+                rm -rf "$lock_dir" 2>/dev/null || true
+                continue
+            fi
+        fi
+        tries=$((tries + 1))
+        if [ "$tries" -ge 300 ]; then
+            log "WARN: Timed out waiting for Web UI lock ($lock_dir); breaking stale lock."
+            rm -rf "$lock_dir" 2>/dev/null || true
+            mkdir "$lock_dir" 2>/dev/null && break
+            return 1
+        fi
+        if has_cmd usleep; then
+            usleep 100000 2>/dev/null || sleep 1
+        else
+            sleep 1
+        fi
+    done
+    printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
+    return 0
+}
+
+release_webui_lock_dir() {
+    local lock_dir="${LOCKFILE}.dir"
+    if [ -f "$lock_dir/pid" ]; then
+        local owner_pid=$(cat "$lock_dir/pid" 2>/dev/null | tr -cd '0-9')
+        if [ "$owner_pid" = "$$" ]; then
+            rm -rf "$lock_dir" 2>/dev/null || true
+        fi
+    else
+        rm -rf "$lock_dir" 2>/dev/null || true
+    fi
+}
 
 has_cmd() {
     if [ -x /usr/bin/which ] || [ -x /bin/which ]; then
@@ -1378,104 +1417,190 @@ cmd_script_delete() {
 # --- Dynamic Slot Allocation & MenuTree Patching ---
 mount_ui() {
     load_config
-    mkdir -p "$WWW_USER_DIR"
-
-    # 1. Purge any stale Scheduler slots matching unique marker and legacy script temp endpoint
+    mkdir -p "$WWW_USER_DIR" "$(dirname "$LOCKFILE")"
     rm -f "$WWW_USER_DIR/scheduler_script.htm" 2>/dev/null || true
-    for page in "$WWW_USER_DIR"/user*.asp; do
-        [ -f "$page" ] || continue
-        if grep -q "AS_SCHEDULER_UI_PAGE" "$page" 2>/dev/null; then
-            rm -f "$page"
-        fi
-    done
 
-    # 2. Discover slot via helper.sh
     local page_src="$PAGE_SOURCE"
     if [ ! -f "$page_src" ] && [ -f "./scheduler_page.asp" ]; then
         page_src="./scheduler_page.asp"
     fi
-
-    am_get_webui_page "$page_src"
-    if [ -z "${am_webui_page:-}" ] || [ "$am_webui_page" = "none" ]; then
-        log "ERROR: No available Web UI slots (user1-user20 occupied)."
-        return 1
-    fi
-
-    # 3. Deploy ASP page to allocated slot
-    if [ -f "$page_src" ]; then
-        cp -f "$page_src" "$WWW_USER_DIR/$am_webui_page"
-        chmod 644 "$WWW_USER_DIR/$am_webui_page"
-    else
-        cat << EOF > "$WWW_USER_DIR/$am_webui_page"
+    local placeholder_src=""
+    if [ ! -f "$page_src" ]; then
+        placeholder_src="/tmp/.scheduler_page_placeholder_$$.asp"
+        cat << 'EOF' > "$placeholder_src"
 <!-- AS_SCHEDULER_UI_PAGE -->
 <html><head><title>Scheduler</title></head><body><h1>Scheduler UI Page</h1></body></html>
 EOF
-        chmod 644 "$WWW_USER_DIR/$am_webui_page"
+        page_src="$placeholder_src"
     fi
 
-    SLOT="$am_webui_page"
-    save_config
+    local slot_tmp="/tmp/.scheduler_slot_$$"
+    rm -f "$slot_tmp"
 
-    # Helper endpoint to safely read existing custom_settings in Web UI
-    printf '%s' 'SCHEDCS<% get_custom_settings(); %>SCHEDCS' > "$CS_FILE" 2>/dev/null || true
-    chmod 644 "$CS_FILE" 2>/dev/null || true
-
-    # 4. Mutex-protected MenuTree patching
+    # Critical section: slot discovery/claim, ASP deployment, and menuTree.js patching
+    # serialized via standard /tmp/addonwebui.lock shared across Asuswrt-Merlin addons.
     (
         if has_cmd flock; then
             flock -x 9
+        else
+            acquire_webui_lock_dir || exit 1
+            trap 'release_webui_lock_dir' EXIT INT TERM
         fi
 
-        if [ ! -f "$MENUTREE_TMP" ] && [ -f "$MENUTREE_WWW" ]; then
+        # 1. Reuse existing Scheduler slot in-place (preserving slot across upgrades & purging duplicates)
+        local existing_slot=""
+        local idx=1
+        while [ "$idx" -le 20 ]; do
+            local cand="$WWW_USER_DIR/user${idx}.asp"
+            if [ -f "$cand" ] && grep -q "AS_SCHEDULER_UI_PAGE" "$cand" 2>/dev/null; then
+                if [ -z "$existing_slot" ]; then
+                    existing_slot="user${idx}.asp"
+                else
+                    rm -f "$cand"
+                fi
+            fi
+            idx=$((idx + 1))
+        done
+
+        # 2. Allocate & atomically claim a slot via O_CREAT|O_EXCL (set -C) if not mounted
+        am_webui_page="none"
+        if [ -n "$existing_slot" ]; then
+            am_webui_page="$existing_slot"
+        else
+            local attempt=0
+            while [ "$attempt" -lt 20 ]; do
+                attempt=$((attempt + 1))
+                am_get_webui_page "$page_src"
+                if [ -z "${am_webui_page:-}" ] || [ "$am_webui_page" = "none" ]; then
+                    log "ERROR: No available Web UI slots (user1-user20 occupied)."
+                    exit 1
+                fi
+                local target_page="$WWW_USER_DIR/$am_webui_page"
+                if [ -f "$target_page" ]; then
+                    if grep -q "AS_SCHEDULER_UI_PAGE" "$target_page" 2>/dev/null; then
+                        break
+                    fi
+                    am_webui_page="none"
+                    continue
+                fi
+                if ( set -C; printf '<!-- AS_SCHEDULER_UI_PAGE -->\n' > "$target_page" ) 2>/dev/null; then
+                    break
+                fi
+                am_webui_page="none"
+            done
+        fi
+
+        if [ -z "${am_webui_page:-}" ] || [ "$am_webui_page" = "none" ]; then
+            log "ERROR: Failed to allocate Web UI slot (user1-user20)."
+            exit 1
+        fi
+
+        # 3. Deploy ASP page atomically to allocated slot
+        local asp_tmp="$WWW_USER_DIR/.${am_webui_page}.tmp.$$"
+        if cp -f "$page_src" "$asp_tmp" 2>/dev/null; then
+            chmod 644 "$asp_tmp" 2>/dev/null || true
+            mv -f "$asp_tmp" "$WWW_USER_DIR/$am_webui_page"
+        else
+            rm -f "$asp_tmp"
+            exit 1
+        fi
+
+        # 4. Self-heal & patch menuTree.js atomically using a PID-unique temp file
+        if [ ! -s "$MENUTREE_TMP" ] && [ -f "$MENUTREE_WWW" ]; then
+            if [ "$MENUTREE_TMP" = "/tmp/menuTree.js" ]; then
+                umount /www/require/modules/menuTree.js 2>/dev/null || true
+            fi
             cp -f "$MENUTREE_WWW" "$MENUTREE_TMP"
         fi
 
         if [ -f "$MENUTREE_TMP" ]; then
-            sed -i '/AS_SCHEDULER_TAB/d' "$MENUTREE_TMP"
-
-            awk -v pg="$am_webui_page" '
+            local mt_tmp="${MENUTREE_TMP}.new.$$"
+            if awk -v pg="$am_webui_page" '
+                /AS_SCHEDULER_TAB/ { next }
                 /index:[[:space:]]*"menu_Setting"/ { in_set=1 }
                 in_set && /"NULL"/ && /__INHERIT__/ {
                     printf "{url: \"%s\", tabName: (typeof ui_lang !== \"undefined\" && ui_lang === \"RU\") ? \"Планировщик\" : \"Scheduler\"}, /* AS_SCHEDULER_TAB */\n", pg
                     in_set=0
                 }
                 { print }
-            ' "$MENUTREE_TMP" > "${MENUTREE_TMP}.new" && mv -f "${MENUTREE_TMP}.new" "$MENUTREE_TMP"
+            ' "$MENUTREE_TMP" > "$mt_tmp" && [ -s "$mt_tmp" ]; then
+                mv -f "$mt_tmp" "$MENUTREE_TMP"
+                chmod 644 "$MENUTREE_TMP" 2>/dev/null || true
+            else
+                rm -f "$mt_tmp"
+                log "WARN: Failed to patch $MENUTREE_TMP; keeping existing menuTree."
+            fi
 
             if [ "$MENUTREE_TMP" = "/tmp/menuTree.js" ] && [ -f /www/require/modules/menuTree.js ]; then
-                umount /www/require/modules/menuTree.js 2>/dev/null || true
+                local u_cnt=0
+                while [ "$u_cnt" -lt 5 ] && umount /www/require/modules/menuTree.js 2>/dev/null; do
+                    u_cnt=$((u_cnt + 1))
+                done
                 mount -o bind /tmp/menuTree.js /www/require/modules/menuTree.js 2>/dev/null || true
             fi
         fi
+
+        printf '%s\n' "$am_webui_page" > "$slot_tmp"
     ) 9>"$LOCKFILE"
+    local lock_rc=$?
+
+    [ -n "$placeholder_src" ] && rm -f "$placeholder_src"
+    local mounted_slot=""
+    if [ -f "$slot_tmp" ]; then
+        mounted_slot=$(cat "$slot_tmp" 2>/dev/null | tr -cd 'a-zA-Z0-9.')
+        rm -f "$slot_tmp"
+    fi
+    if [ "$lock_rc" -ne 0 ] || [ -z "$mounted_slot" ] || [ "$mounted_slot" = "none" ]; then
+        return 1
+    fi
+
+    SLOT="$mounted_slot"
+    save_config
+
+    # Helper endpoint to safely read existing custom_settings in Web UI
+    printf '%s' 'SCHEDCS<% get_custom_settings(); %>SCHEDCS' > "$CS_FILE" 2>/dev/null || true
+    chmod 644 "$CS_FILE" 2>/dev/null || true
 
     update_status
     generate_syslog_json
-    log "Web UI mounted on $am_webui_page and menuTree.js patched."
+    log "Web UI mounted on $SLOT and menuTree.js patched."
     return 0
 }
 
 unmount_ui() {
+    mkdir -p "$(dirname "$LOCKFILE")"
     (
         if has_cmd flock; then
             flock -x 9
+        else
+            acquire_webui_lock_dir || exit 1
+            trap 'release_webui_lock_dir' EXIT INT TERM
         fi
 
         if [ -f "$MENUTREE_TMP" ]; then
-            sed -i '/AS_SCHEDULER_TAB/d' "$MENUTREE_TMP"
+            local mt_tmp="${MENUTREE_TMP}.new.$$"
+            if awk '!/AS_SCHEDULER_TAB/' "$MENUTREE_TMP" > "$mt_tmp" && [ -s "$mt_tmp" ]; then
+                mv -f "$mt_tmp" "$MENUTREE_TMP"
+                chmod 644 "$MENUTREE_TMP" 2>/dev/null || true
+            else
+                rm -f "$mt_tmp"
+            fi
             if [ "$MENUTREE_TMP" = "/tmp/menuTree.js" ] && [ -f /www/require/modules/menuTree.js ]; then
-                umount /www/require/modules/menuTree.js 2>/dev/null || true
+                local u_cnt=0
+                while [ "$u_cnt" -lt 5 ] && umount /www/require/modules/menuTree.js 2>/dev/null; do
+                    u_cnt=$((u_cnt + 1))
+                done
                 mount -o bind /tmp/menuTree.js /www/require/modules/menuTree.js 2>/dev/null || true
             fi
         fi
-    ) 9>"$LOCKFILE"
 
-    for page in "$WWW_USER_DIR"/user*.asp; do
-        [ -f "$page" ] || continue
-        if grep -q "AS_SCHEDULER_UI_PAGE" "$page" 2>/dev/null; then
-            rm -f "$page"
-        fi
-    done
+        for page in "$WWW_USER_DIR"/user*.asp; do
+            [ -f "$page" ] || continue
+            if grep -q "AS_SCHEDULER_UI_PAGE" "$page" 2>/dev/null; then
+                rm -f "$page"
+            fi
+        done
+    ) 9>"$LOCKFILE"
 
     rm -f "$STATUS_FILE" "$CS_FILE" "$RUN_FILE" "$SYSLOG_FILE" "$UPDATE_FILE" "$SCRIPT_FILE" "$WWW_USER_DIR/scheduler_script.htm"
     log "Web UI unmounted cleanly."

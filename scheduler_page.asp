@@ -1384,7 +1384,7 @@ var saveQueued = false;
 var togglingRowIndex = -1;
 var authStartTs = Date.now();
 var autologoutMinutes = 0;
-var ADDON_VERSION = "1.2.0";
+var ADDON_VERSION = "1.2.1";
 var statusVersionSynced = false;
 var isBackupBusy = false;
 
@@ -1406,7 +1406,7 @@ var viewedScriptRaw = "";
 var viewedScriptReqId = "";
 
 var routerStatus = {
-    version: "1.2.0",
+    version: "1.2.1",
     enabled: 1,
     service_status: "running",
     crond_running: true,
@@ -3611,7 +3611,7 @@ function checkAddonUpdate() {
     var statusTxt = document.getElementById("ui_update_status_text");
     var badge = document.getElementById("ui_update_badge");
     var btnUp = document.getElementById("btn_do_update");
-    var current = routerStatus.version || "1.2.0";
+    var current = routerStatus.version || "1.2.1";
     if (statusTxt) {
         statusTxt.style.color = "#CCCCCC";
         statusTxt.textContent = t("update_checking");
@@ -3799,7 +3799,7 @@ function exportBackupJson() {
 
     var backupPayload = {
         addon: "asuswrt-merlin-scheduler",
-        version: routerStatus.version || "1.2.0",
+        version: routerStatus.version || "1.2.1",
         exported_at: new Date().toISOString(),
         settings: {
             enabled: (en1 && en1.checked) ? 1 : 0

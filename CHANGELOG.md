@@ -2,6 +2,12 @@
 
 All notable changes to **Asuswrt-Merlin Scheduler (`asuswrt-merlin-scheduler`)** will be documented in this file.
 
+## [1.2.1] - 2026-12-11
+
+### Fixed
+- **Web UI Slot & `menuTree.js` Race Condition (`/tmp/addonwebui.lock`)**: Aligned `mount_ui()` and `unmount_ui()` with the standard Asuswrt-Merlin shared lock `/tmp/addonwebui.lock` (using `flock -x` with an atomic `mkdir` fallback when `flock` is unavailable), wrapping slot allocation, ASP deployment, `menuTree.js` patching, and bind-mount refresh inside a single critical section.
+- **Atomic Slot Claiming & In-Place Reuse**: Added `set -C` (`O_CREAT|O_EXCL`) atomic slot claiming to protect against non-locking addons, fixed fallback `am_get_webui_page()` semantics to match `/usr/sbin/helper.sh`, reused existing `AS_SCHEDULER_UI_PAGE` slots in-place during upgrades, and switched `menuTree.js` updates to PID-unique temporary files (`${MENUTREE_TMP}.new.$$`).
+
 ## [1.2.0] - 2026-12-08
 
 ### Added

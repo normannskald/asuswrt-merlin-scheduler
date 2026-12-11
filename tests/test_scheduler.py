@@ -814,6 +814,156 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         with open(s2_path, "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), s2_content)
 
+    def test_universal_slot_allocation_zero_to_three_occupied(self):
+        for occupied in range(0, 4):
+            sb = RouterSandbox()
+            try:
+                for p in os.listdir(sb.www_user):
+                    if p.startswith("user") and p.endswith(".asp"):
+                        os.remove(os.path.join(sb.www_user, p))
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(f"<!-- THIRD_PARTY_{i} -->\n")
+
+                res = sb.run("mount_ui")
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+                expected_slot = f"user{occupied + 1}.asp"
+                slot_path = os.path.join(sb.www_user, expected_slot)
+                self.assertTrue(os.path.exists(slot_path), f"Expected {expected_slot} for occupied={occupied}")
+                with open(slot_path, "r", encoding="utf-8") as f:
+                    self.assertIn("AS_SCHEDULER_UI_PAGE", f.read())
+
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "r", encoding="utf-8") as f:
+                        self.assertEqual(f.read(), f"<!-- THIRD_PARTY_{i} -->\n")
+
+                with open(sb.menutree_tmp, "r", encoding="utf-8") as f:
+                    mt = f.read()
+                self.assertIn(f'{{url: "{expected_slot}"', mt)
+                self.assertIn("AS_SCHEDULER_TAB", mt)
+            finally:
+                sb.cleanup()
+
+    def test_inplace_slot_reuse_and_duplicate_cleanup(self):
+        # First mount places Scheduler on user4.asp
+        res1 = self.sb.run("mount_ui")
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        u4 = os.path.join(self.sb.www_user, "user4.asp")
+        self.assertTrue(os.path.exists(u4))
+
+        # Simulate stale duplicate slot on user6.asp and upgraded scheduler_page.asp content
+        u6 = os.path.join(self.sb.www_user, "user6.asp")
+        with open(u6, "w", encoding="utf-8", newline="\n") as f:
+            f.write("<!-- AS_SCHEDULER_UI_PAGE -->\n<!-- STALE_DUP -->\n")
+        staged_asp = os.path.join(self.sb.addon_dir, "scheduler_page.asp")
+        with open(staged_asp, "a", encoding="utf-8", newline="\n") as f:
+            f.write("\n<!-- UPGRADE_MARKER_V121 -->\n")
+
+        res2 = self.sb.run("mount_ui")
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertTrue(os.path.exists(u4), "Existing slot user4.asp should be reused in-place")
+        self.assertFalse(os.path.exists(u6), "Duplicate slot user6.asp should be purged")
+        with open(u4, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("UPGRADE_MARKER_V121", content)
+        self.assertFalse(os.path.exists(os.path.join(self.sb.www_user, "user5.asp")), "Should not leak into user5.asp")
+
+    def test_parallel_concurrent_mount_with_splitdns(self):
+        splitdns_sh = os.path.abspath(
+            os.path.join(PROJECT_ROOT, "..", "Split DNS (MerlinWRT addon)", "splitdns.sh")
+        )
+        splitdns_asp = os.path.abspath(
+            os.path.join(PROJECT_ROOT, "..", "Split DNS (MerlinWRT addon)", "splitdns_page.asp")
+        )
+        if not os.path.exists(splitdns_sh):
+            self.skipTest("Sibling Split DNS repo not found")
+
+        for occupied in (0, 1, 2, 3):
+            sb = RouterSandbox()
+            try:
+                split_dir = os.path.join(sb.root, "jffs_addons_splitdns")
+                os.makedirs(split_dir, exist_ok=True)
+                shutil.copy2(splitdns_sh, os.path.join(split_dir, "splitdns.sh"))
+                if os.path.exists(splitdns_asp):
+                    shutil.copy2(splitdns_asp, os.path.join(split_dir, "splitdns_page.asp"))
+
+                for p in os.listdir(sb.www_user):
+                    if p.startswith("user") and p.endswith(".asp"):
+                        os.remove(os.path.join(sb.www_user, p))
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(f"<!-- AWG_{i} -->\n")
+
+                env = os.environ.copy()
+                posix_bin = to_posix_path(sb.bin_dir)
+                path_parts = [posix_bin]
+                if GIT_USR_BIN:
+                    path_parts.append(to_posix_path(GIT_USR_BIN))
+                path_parts.append(env.get("PATH", ""))
+                env["PATH"] = ":".join(path_parts)
+                env["SCHED_ADDON_DIR"] = to_posix_path(sb.addon_dir)
+                env["SCHED_WWW_USER_DIR"] = to_posix_path(sb.www_user)
+                env["SCHED_JFFS_SCRIPTS_DIR"] = to_posix_path(sb.jffs_scripts)
+                env["SCHED_CUSTOM_SETTINGS"] = to_posix_path(sb.custom_settings)
+                env["SCHED_SYSLOG_PATH"] = to_posix_path(sb.syslog_path)
+                env["SCHED_MENUTREE_TMP"] = to_posix_path(sb.menutree_tmp)
+                env["SCHED_LOCKFILE"] = to_posix_path(sb.lockfile)
+                env["SCHED_SAVE_TOK_FILE"] = to_posix_path(sb.save_tok_file)
+
+                env["SPLITDNS_ADDON_DIR"] = to_posix_path(split_dir)
+                env["SPLITDNS_WWW_USER_DIR"] = to_posix_path(sb.www_user)
+                env["SPLITDNS_MENUTREE_TMP"] = to_posix_path(sb.menutree_tmp)
+                env["SPLITDNS_LOCKFILE"] = to_posix_path(sb.lockfile)
+                env["SPLITDNS_CUSTOM_SETTINGS"] = to_posix_path(sb.custom_settings)
+
+                sched_posix = to_posix_path(os.path.join(sb.addon_dir, "scheduler.sh"))
+                split_posix = to_posix_path(os.path.join(split_dir, "splitdns.sh"))
+
+                p1 = subprocess.Popen(
+                    [BASH_EXE, "-c", f'"{split_posix}" mount_ui'],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
+                )
+                p2 = subprocess.Popen(
+                    [BASH_EXE, "-c", f'"{sched_posix}" mount_ui'],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
+                )
+                out1, err1 = p1.communicate(timeout=30)
+                out2, err2 = p2.communicate(timeout=30)
+                self.assertEqual(p1.returncode, 0, f"splitdns mount_ui failed (occ={occupied}): {err1}")
+                self.assertEqual(p2.returncode, 0, f"scheduler mount_ui failed (occ={occupied}): {err2}")
+
+                sched_slots = []
+                split_slots = []
+                for idx in range(1, 10):
+                    p = os.path.join(sb.www_user, f"user{idx}.asp")
+                    if not os.path.exists(p):
+                        continue
+                    with open(p, "r", encoding="utf-8") as f:
+                        body = f.read()
+                    if "AS_SCHEDULER_UI_PAGE" in body:
+                        sched_slots.append(f"user{idx}.asp")
+                    if "AS_SPLITDNS_UI_PAGE" in body:
+                        split_slots.append(f"user{idx}.asp")
+
+                self.assertEqual(len(sched_slots), 1, f"Scheduler slots={sched_slots} (occ={occupied})")
+                self.assertEqual(len(split_slots), 1, f"SplitDNS slots={split_slots} (occ={occupied})")
+                self.assertNotEqual(sched_slots[0], split_slots[0], "Slots must never collide")
+                self.assertEqual(
+                    {sched_slots[0], split_slots[0]},
+                    {f"user{occupied + 1}.asp", f"user{occupied + 2}.asp"},
+                )
+
+                with open(sb.menutree_tmp, "r", encoding="utf-8") as f:
+                    mt = f.read()
+                self.assertIn(f'{{url: "{sched_slots[0]}"', mt)
+                self.assertIn("AS_SCHEDULER_TAB", mt)
+                self.assertIn(f'{{url: "{split_slots[0]}"', mt)
+                self.assertIn('tabName: "Split DNS"', mt)
+                self.assertIn('tabName: "AmneziaWG"', mt)
+            finally:
+                sb.cleanup()
+
         # 5. Broken syntax entry in backup fails sh -n without touching existing file
         self._stage_script_transient("rst_4", "bk-beta.sh", b"#!/bin/sh\nif true; then\n", overwrite=True)
         self.sb.run("service_event scheduler scheduler_sh_save")
@@ -823,6 +973,156 @@ class Tier2BackendFunctionalTests(unittest.TestCase):
         self.assertEqual(rs4["code"], "syntax")
         with open(s2_path, "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), s2_content)
+
+    def test_universal_slot_allocation_zero_to_three_occupied(self):
+        for occupied in range(0, 4):
+            sb = RouterSandbox()
+            try:
+                for p in os.listdir(sb.www_user):
+                    if p.startswith("user") and p.endswith(".asp"):
+                        os.remove(os.path.join(sb.www_user, p))
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(f"<!-- THIRD_PARTY_{i} -->\n")
+
+                res = sb.run("mount_ui")
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+                expected_slot = f"user{occupied + 1}.asp"
+                slot_path = os.path.join(sb.www_user, expected_slot)
+                self.assertTrue(os.path.exists(slot_path), f"Expected {expected_slot} for occupied={occupied}")
+                with open(slot_path, "r", encoding="utf-8") as f:
+                    self.assertIn("AS_SCHEDULER_UI_PAGE", f.read())
+
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "r", encoding="utf-8") as f:
+                        self.assertEqual(f.read(), f"<!-- THIRD_PARTY_{i} -->\n")
+
+                with open(sb.menutree_tmp, "r", encoding="utf-8") as f:
+                    mt = f.read()
+                self.assertIn(f'{{url: "{expected_slot}"', mt)
+                self.assertIn("AS_SCHEDULER_TAB", mt)
+            finally:
+                sb.cleanup()
+
+    def test_inplace_slot_reuse_and_duplicate_cleanup(self):
+        # First mount places Scheduler on user4.asp
+        res1 = self.sb.run("mount_ui")
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        u4 = os.path.join(self.sb.www_user, "user4.asp")
+        self.assertTrue(os.path.exists(u4))
+
+        # Simulate stale duplicate slot on user6.asp and upgraded scheduler_page.asp content
+        u6 = os.path.join(self.sb.www_user, "user6.asp")
+        with open(u6, "w", encoding="utf-8", newline="\n") as f:
+            f.write("<!-- AS_SCHEDULER_UI_PAGE -->\n<!-- STALE_DUP -->\n")
+        staged_asp = os.path.join(self.sb.addon_dir, "scheduler_page.asp")
+        with open(staged_asp, "a", encoding="utf-8", newline="\n") as f:
+            f.write("\n<!-- UPGRADE_MARKER_V121 -->\n")
+
+        res2 = self.sb.run("mount_ui")
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertTrue(os.path.exists(u4), "Existing slot user4.asp should be reused in-place")
+        self.assertFalse(os.path.exists(u6), "Duplicate slot user6.asp should be purged")
+        with open(u4, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("UPGRADE_MARKER_V121", content)
+        self.assertFalse(os.path.exists(os.path.join(self.sb.www_user, "user5.asp")), "Should not leak into user5.asp")
+
+    def test_parallel_concurrent_mount_with_splitdns(self):
+        splitdns_sh = os.path.abspath(
+            os.path.join(PROJECT_ROOT, "..", "Split DNS (MerlinWRT addon)", "splitdns.sh")
+        )
+        splitdns_asp = os.path.abspath(
+            os.path.join(PROJECT_ROOT, "..", "Split DNS (MerlinWRT addon)", "splitdns_page.asp")
+        )
+        if not os.path.exists(splitdns_sh):
+            self.skipTest("Sibling Split DNS repo not found")
+
+        for occupied in (0, 1, 2, 3):
+            sb = RouterSandbox()
+            try:
+                split_dir = os.path.join(sb.root, "jffs_addons_splitdns")
+                os.makedirs(split_dir, exist_ok=True)
+                shutil.copy2(splitdns_sh, os.path.join(split_dir, "splitdns.sh"))
+                if os.path.exists(splitdns_asp):
+                    shutil.copy2(splitdns_asp, os.path.join(split_dir, "splitdns_page.asp"))
+
+                for p in os.listdir(sb.www_user):
+                    if p.startswith("user") and p.endswith(".asp"):
+                        os.remove(os.path.join(sb.www_user, p))
+                for i in range(1, occupied + 1):
+                    with open(os.path.join(sb.www_user, f"user{i}.asp"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(f"<!-- AWG_{i} -->\n")
+
+                env = os.environ.copy()
+                posix_bin = to_posix_path(sb.bin_dir)
+                path_parts = [posix_bin]
+                if GIT_USR_BIN:
+                    path_parts.append(to_posix_path(GIT_USR_BIN))
+                path_parts.append(env.get("PATH", ""))
+                env["PATH"] = ":".join(path_parts)
+                env["SCHED_ADDON_DIR"] = to_posix_path(sb.addon_dir)
+                env["SCHED_WWW_USER_DIR"] = to_posix_path(sb.www_user)
+                env["SCHED_JFFS_SCRIPTS_DIR"] = to_posix_path(sb.jffs_scripts)
+                env["SCHED_CUSTOM_SETTINGS"] = to_posix_path(sb.custom_settings)
+                env["SCHED_SYSLOG_PATH"] = to_posix_path(sb.syslog_path)
+                env["SCHED_MENUTREE_TMP"] = to_posix_path(sb.menutree_tmp)
+                env["SCHED_LOCKFILE"] = to_posix_path(sb.lockfile)
+                env["SCHED_SAVE_TOK_FILE"] = to_posix_path(sb.save_tok_file)
+
+                env["SPLITDNS_ADDON_DIR"] = to_posix_path(split_dir)
+                env["SPLITDNS_WWW_USER_DIR"] = to_posix_path(sb.www_user)
+                env["SPLITDNS_MENUTREE_TMP"] = to_posix_path(sb.menutree_tmp)
+                env["SPLITDNS_LOCKFILE"] = to_posix_path(sb.lockfile)
+                env["SPLITDNS_CUSTOM_SETTINGS"] = to_posix_path(sb.custom_settings)
+
+                sched_posix = to_posix_path(os.path.join(sb.addon_dir, "scheduler.sh"))
+                split_posix = to_posix_path(os.path.join(split_dir, "splitdns.sh"))
+
+                p1 = subprocess.Popen(
+                    [BASH_EXE, "-c", f'"{split_posix}" mount_ui'],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
+                )
+                p2 = subprocess.Popen(
+                    [BASH_EXE, "-c", f'"{sched_posix}" mount_ui'],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
+                )
+                out1, err1 = p1.communicate(timeout=30)
+                out2, err2 = p2.communicate(timeout=30)
+                self.assertEqual(p1.returncode, 0, f"splitdns mount_ui failed (occ={occupied}): {err1}")
+                self.assertEqual(p2.returncode, 0, f"scheduler mount_ui failed (occ={occupied}): {err2}")
+
+                sched_slots = []
+                split_slots = []
+                for idx in range(1, 10):
+                    p = os.path.join(sb.www_user, f"user{idx}.asp")
+                    if not os.path.exists(p):
+                        continue
+                    with open(p, "r", encoding="utf-8") as f:
+                        body = f.read()
+                    if "AS_SCHEDULER_UI_PAGE" in body:
+                        sched_slots.append(f"user{idx}.asp")
+                    if "AS_SPLITDNS_UI_PAGE" in body:
+                        split_slots.append(f"user{idx}.asp")
+
+                self.assertEqual(len(sched_slots), 1, f"Scheduler slots={sched_slots} (occ={occupied})")
+                self.assertEqual(len(split_slots), 1, f"SplitDNS slots={split_slots} (occ={occupied})")
+                self.assertNotEqual(sched_slots[0], split_slots[0], "Slots must never collide")
+                self.assertEqual(
+                    {sched_slots[0], split_slots[0]},
+                    {f"user{occupied + 1}.asp", f"user{occupied + 2}.asp"},
+                )
+
+                with open(sb.menutree_tmp, "r", encoding="utf-8") as f:
+                    mt = f.read()
+                self.assertIn(f'{{url: "{sched_slots[0]}"', mt)
+                self.assertIn("AS_SCHEDULER_TAB", mt)
+                self.assertIn(f'{{url: "{split_slots[0]}"', mt)
+                self.assertIn('tabName: "Split DNS"', mt)
+                self.assertIn('tabName: "AmneziaWG"', mt)
+            finally:
+                sb.cleanup()
 
 
 class Tier3WebUIStaticAuditTests(unittest.TestCase):
@@ -925,6 +1225,9 @@ class Tier3WebUIStaticAuditTests(unittest.TestCase):
             sh_src = sf.read()
         self.assertIn('sh "$ADDON_DIR/scheduler.sh" mount_ui', sh_src)
         self.assertIn('sh "$ADDON_DIR/scheduler.sh" apply', sh_src)
+        self.assertIn("/tmp/addonwebui.lock", sh_src)
+        self.assertIn("set -C;", sh_src)
+        self.assertIn("${MENUTREE_TMP}.new.$$", sh_src)
 
         # Verify silent /start_apply.htm + flag="background" RPC & save_tok polling
         self.assertNotIn("/applyapp.cgi", self.html)
